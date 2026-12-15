@@ -1,0 +1,6 @@
+{
+  "name": "PadhoGuide",
+  "description": "बिना इंटरनेट और बिना किसी API खर्च के इंग्लिश किताब के चैप्टर की फोटो खींचकर उसका उच्चारण (कैसे पढ़ें) और लाइन-बाय-लाइन हिंदी अनुवाद देखें।",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

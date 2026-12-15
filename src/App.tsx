@@ -1,0 +1,178 @@
+import React, { useState } from 'react';
+import { BookOpen, Camera, Library, WifiOff } from 'lucide-react';
+import { CameraCaptureModal } from './components/CameraCaptureModal';
+import { ChapterReader } from './components/ChapterReader';
+import { LibraryAndVocab } from './components/LibraryAndVocab';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { PhotoScannerWorkspace } from './components/PhotoScannerWorkspace';
+import { SAMPLE_CHAPTERS } from './data/samples';
+import { SavedChapter, useLocalLibrary } from './hooks/useLocalLibrary';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
+
+type ActiveTab = 'scan' | 'read' | 'library';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('scan');
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [pendingAutoScan, setPendingAutoScan] = useState(false);
+
+  const [currentTitle, setCurrentTitle] = useState<string>(SAMPLE_CHAPTERS[0].titleHi);
+  const [currentText, setCurrentText] = useState<string>(SAMPLE_CHAPTERS[0].text);
+
+  const isOnline = useOnlineStatus();
+
+  const {
+    chapters,
+    savedWords,
+    saveChapter,
+    deleteChapter,
+    toggleSaveWord,
+    isWordSaved,
+  } = useLocalLibrary();
+
+  const handleChapterReady = (
+    title: string,
+    rawText: string,
+    source: 'camera' | 'upload' | 'text' | 'sample'
+  ) => {
+    setCurrentTitle(title);
+    setCurrentText(rawText);
+    if (source === 'camera' || source === 'upload') {
+      saveChapter({ title, rawText, source });
+    }
+    setActiveTab('read');
+  };
+
+  const handleOpenSavedChapter = (chap: SavedChapter) => {
+    setCurrentTitle(chap.title);
+    setCurrentText(chap.rawText);
+    setActiveTab('read');
+  };
+
+  return (
+    <div className="min-h-[100dvh] w-full bg-slate-200/90 flex items-center justify-center p-1.5 sm:p-4">
+      {/* 4-Sided Mobile Application Frame Boundary */}
+      <div className="relative flex h-[calc(100dvh-12px)] sm:h-[min(840px,calc(100dvh-32px))] w-full max-w-[440px] flex-col overflow-hidden rounded-[26px] sm:rounded-[34px] border-[5px] sm:border-[6px] border-slate-900 bg-slate-50 shadow-2xl ring-1 ring-slate-950/20">
+        {/* Mobile App Top Bar */}
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('scan')}
+            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left"
+          >
+            PadhoGuide
+          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setCameraOpen(true)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+            >
+              <Camera className="h-4 w-4 shrink-0" />
+              फ़ोटो
+            </button>
+          </div>
+        </header>
+
+        {/* Scrollable Mobile App Viewport */}
+        <main className="flex-1 overflow-y-auto px-3.5 py-3">
+          {!isOnline && (
+            <div className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+              <WifiOff className="h-4 w-4 shrink-0 text-emerald-700" />
+              <span>ऑफ़लाइन मोड सक्रिय — बिना इंटरनेट चल रहा है।</span>
+            </div>
+          )}
+
+          {activeTab === 'scan' && (
+            <PhotoScannerWorkspace
+              onOpenCamera={() => setCameraOpen(true)}
+              selectedImage={selectedImage}
+              pendingAutoScan={pendingAutoScan}
+              onClearPendingAutoScan={() => setPendingAutoScan(false)}
+              onImageSelected={(img, autoScan = false) => {
+                setSelectedImage(img);
+                setPendingAutoScan(Boolean(img && autoScan));
+              }}
+              onChapterReady={handleChapterReady}
+            />
+          )}
+
+          {activeTab === 'read' && (
+            <ChapterReader
+              title={currentTitle}
+              rawText={currentText}
+              onUpdateText={(t, txt) => {
+                setCurrentTitle(t);
+                setCurrentText(txt);
+              }}
+              onSaveChapter={(t, txt) => saveChapter({ title: t, rawText: txt, source: 'text' })}
+              onBackToScan={() => setActiveTab('scan')}
+              isWordSaved={isWordSaved}
+              onToggleSaveWord={toggleSaveWord}
+            />
+          )}
+
+          {activeTab === 'library' && (
+            <LibraryAndVocab
+              chapters={chapters}
+              savedWords={savedWords}
+              onOpenChapter={handleOpenSavedChapter}
+              onDeleteChapter={deleteChapter}
+              onRemoveWord={(item) => toggleSaveWord(item)}
+            />
+          )}
+        </main>
+
+        {/* Docked Mobile Bottom Navigation Bar Inside Frame */}
+        <nav className="grid shrink-0 grid-cols-3 border-t border-slate-200 bg-white">
+          <button
+            type="button"
+            onClick={() => setActiveTab('scan')}
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors ${
+              activeTab === 'scan' ? 'text-blue-700 font-semibold' : 'text-slate-600'
+            }`}
+          >
+            <Camera className="h-5 w-5" />
+            <span className="whitespace-nowrap">फ़ोटो / स्कैन</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('read')}
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors ${
+              activeTab === 'read' ? 'text-blue-700 font-semibold' : 'text-slate-600'
+            }`}
+          >
+            <BookOpen className="h-5 w-5" />
+            <span className="whitespace-nowrap">पढ़ें और सुनें</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('library')}
+            className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] font-medium transition-colors ${
+              activeTab === 'library' ? 'text-blue-700 font-semibold' : 'text-slate-600'
+            }`}
+          >
+            <Library className="h-5 w-5" />
+            <span className="whitespace-nowrap">मेरे पाठ</span>
+          </button>
+        </nav>
+      </div>
+
+      {/* Live Camera Modal */}
+      <CameraCaptureModal
+        isOpen={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={(dataUrl) => {
+          setSelectedImage(dataUrl);
+          setPendingAutoScan(true);
+          setActiveTab('scan');
+        }}
+      />
+    </div>
+  );
+}
