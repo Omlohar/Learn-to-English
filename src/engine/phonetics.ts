@@ -387,3 +387,44 @@ export function lineToDevanagari(line: string): string {
   });
   return converted.join(' ');
 }
+
+export function splitWordForPractice(rawWord: string): {
+  chunksEn: string[];
+  chunksPron: string[];
+} {
+  const clean = rawWord.toLowerCase().replace(/[^a-z]/g, '');
+  if (!clean) return { chunksEn: [], chunksPron: [] };
+  if (clean.length <= 4) {
+    return {
+      chunksEn: [clean],
+      chunksPron: [wordToDevanagari(clean)],
+    };
+  }
+
+  // Split around vowel-consonant boundaries while keeping common digraphs intact
+  const rough = clean
+    .replace(/(tion|sion|ment|ness|able|ful|less|ing|ed)$/gi, '|$1')
+    .replace(/([bcdfghjklmnpqrstvwxyz])([aeiouy]+[bcdfghjklmnpqrstvwxyz]{1,2})(?=[aeiouy])/gi, '$1$2|')
+    .replace(/([aeiouy])([bcdfghjklmnpqrstvwxyz])([bcdfghjklmnpqrstvwxyz][aeiouy])/gi, '$1$2|$3');
+
+  const rawChunks = rough
+    .split('|')
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  // Merge tiny 1-letter fragments with adjacent chunk for cleaner speaking
+  const merged: string[] = [];
+  for (const part of rawChunks) {
+    if (merged.length > 0 && (part.length === 1 || !/[aeiouy]/.test(part))) {
+      merged[merged.length - 1] += part;
+    } else if (merged.length === 1 && merged[0].length === 1) {
+      merged[0] += part;
+    } else {
+      merged.push(part);
+    }
+  }
+
+  const chunksEn = merged.length > 0 ? merged : [clean];
+  const chunksPron = chunksEn.map((chunk) => phoneticRulesToDevanagari(chunk) || chunk);
+  return { chunksEn, chunksPron };
+}

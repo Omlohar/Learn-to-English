@@ -4,15 +4,19 @@ import {
   Bookmark,
   BookmarkCheck,
   Check,
+  CheckSquare,
   Edit3,
   ListChecks,
   Pause,
   Play,
+  RotateCcw,
   Save,
+  Square,
   Volume2,
   X,
 } from 'lucide-react';
 import { splitIntoParagraphs, splitIntoReadableLines } from '../engine/ocr';
+import { splitWordForPractice } from '../engine/phonetics';
 import {
   TranslatedLine,
   TranslatedParagraph,
@@ -20,7 +24,7 @@ import {
   translateLineToHindi,
   translateParagraphToHindi,
 } from '../engine/translator';
-import { useOfflineSpeech } from '../hooks/useOfflineSpeech';
+import { SpeechMode, useOfflineSpeech } from '../hooks/useOfflineSpeech';
 
 interface ChapterReaderProps {
   title: string;
@@ -49,18 +53,41 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const [selectedWord, setSelectedWord] = useState<WordToken | null>(null);
   const [selectedWordLoc, setSelectedWordLoc] = useState<{
     blockIndex: number;
+    sentenceIndex?: number;
     charOffset: number;
   } | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(title);
   const [draftText, setDraftText] = useState(rawText);
   const [justSaved, setJustSaved] = useState(false);
+  const [tickedWords, setTickedWords] = useState<
+    Array<{ word: string; pron: string; hindi: string }>
+  >(() => {
+    try {
+      const saved = localStorage.getItem('padhoguide_ticked_words_v1');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
   const activeSentenceRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('padhoguide_ticked_words_v1', JSON.stringify(tickedWords));
+    } catch {
+      // ignore storage errors
+    }
+  }, [tickedWords]);
 
   const {
     isSupported: speechSupported,
+    hasHindiVoice,
     isSpeakingAll,
     isPaused,
+    speechMode,
+    activePhase,
+    setSpeechMode,
     startMarker,
     activeLineIndex,
     activeSentenceRange,
@@ -70,6 +97,11 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     rate,
     setRate,
     speakWord,
+    speakWordSlowRepeat,
+    speakWordBreakdown,
+    speakWordInHindi,
+    speakHindiBlock,
+    speakTickedList,
     speakLine,
     playChapter,
     playFrom,
@@ -106,6 +138,26 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     [lines, paragraphs, showLineMode]
   );
 
+  const currentHindiBlocks = useMemo(
+    () => (!showLineMode ? paragraphs.map((p) => p.hindi) : lines.map((l) => l.hindi)),
+    [lines, paragraphs, showLineMode]
+  );
+
+  const tickedSet = useMemo(
+    () => new Set(tickedWords.map((t) => t.word.toLowerCase())),
+    [tickedWords]
+  );
+
+  const toggleTickWord = (item: { word: string; pron: string; hindi: string }) => {
+    const key = item.word.toLowerCase();
+    setTickedWords((prev) => {
+      if (prev.some((w) => w.word.toLowerCase() === key)) {
+        return prev.filter((w) => w.word.toLowerCase() !== key);
+      }
+      return [{ word: key, pron: item.pron, hindi: item.hindi }, ...prev].slice(0, 40);
+    });
+  };
+
   // Smoothly scroll the currently highlighted sentence into view as reading moves line by line
   useEffect(() => {
     if (activeSentenceRange && activeSentenceRef.current) {
@@ -116,17 +168,17 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     }
   }, [activeSentenceRange]);
 
-  const handlePlayFullPage = () => {
-    playChapter(currentSpeechBlocks);
+  const handlePlayFullPage = (modeOverride?: SpeechMode) => {
+    playChapter(currentSpeechBlocks, currentHindiBlocks, modeOverride);
   };
 
   const handleResumeHere = () => {
-    resume(currentSpeechBlocks);
+    resume(currentSpeechBlocks, currentHindiBlocks);
   };
 
   const handleWordClick = (
     word: WordToken,
-    loc?: { blockIndex: number; charOffset: number }
+    loc?: { blockIndex: number; sentenceIndex?: number; charOffset: number }
   ) => {
     setSelectedWord(word);
     setSelectedWordLoc(loc ?? null);
@@ -254,7 +306,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={handlePlayFullPage}
+                    onClick={() => handlePlayFullPage()}
                     className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-blue-700 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
                   >
                     पूरा पेज शुरू से
@@ -271,11 +323,15 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={handlePlayFullPage}
+                  onClick={() => handlePlayFullPage()}
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  पूरा पेज सुनें
+                  {speechMode === 'hi'
+                    ? 'हिंदी में सुनें'
+                    : speechMode === 'both'
+                      ? '1 लाइन + हिंदी सुनें'
+                      : 'पूरा पेज सुनें'}
                 </button>
               )}
             </div>
@@ -304,6 +360,45 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             </div>
           )}
         </div>
+
+        {/* Speech Mode (English / Hindi Explain / Both) Row */}
+        {speechSupported && (
+          <div className="space-y-1 border-t border-slate-100 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-600">सुनने की भाषा:</span>
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 flex-1 max-w-[270px]">
+                {[
+                  { id: 'both' as SpeechMode, label: '1 लाइन + हिंदी' },
+                  { id: 'en' as SpeechMode, label: 'सिर्फ़ इंग्लिश' },
+                  { id: 'hi' as SpeechMode, label: 'सिर्फ़ हिंदी' },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setSpeechMode(m.id);
+                      if (isSpeakingAll) {
+                        handlePlayFullPage(m.id);
+                      }
+                    }}
+                    className={`rounded-md px-1.5 py-1 text-[10px] font-semibold whitespace-nowrap ${
+                      speechMode === m.id
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {speechMode !== 'en' && !hasHindiVoice && (
+              <p className="text-[10px] font-medium text-amber-800">
+                यदि हिंदी आवाज़ साफ़ न बोले तो फ़ोन की TTS सेटिंग में Hindi (भारत) आवाज़ चुनें।
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Auto-Stop Line Limit + Tools Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
@@ -380,7 +475,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             <span>
               {isPaused
                 ? 'लाल डॉट वाली जगह पर पढ़ना रोका गया है — "यहीं से आगे सुनें" दबाकर वहीं से शुरू करें।'
-                : 'हरा डॉट बताता है कि पढ़ना कहाँ से शुरू हुआ है और नीली लाइन साथ-साथ चल रही है।'}
+                : activePhase === 'hi'
+                  ? 'अभी हिंदी में समझा रहा है (हरी हाईलाइट लाइन) — इसके बाद अगली इंग्लिश लाइन चलेगी।'
+                  : 'अभी इंग्लिश लाइन पढ़ रहा है (नीली लाइन) — इसके तुरंत बाद इसका हिंदी अर्थ सुनाया जाएगा।'}
             </span>
           </div>
         )}
@@ -420,73 +517,237 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         )}
       </section>
 
-      {/* Compact Selected Word Bar */}
+      {/* Difficult Word Replay, Syllable Breakdown & Tick Card */}
       {selectedWord && selectedWord.clean && (
-        <section className="flex items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2">
-          <div className="min-w-0 flex-1 text-xs">
-            <span className="font-bold text-slate-900">{selectedWord.clean}</span>
-            <span className="mx-1.5 text-slate-400">·</span>
-            <span className="font-semibold text-blue-800">{selectedWord.pron}</span>
-            <span className="mx-1.5 text-slate-400">·</span>
-            <span className="font-semibold text-emerald-800">{selectedWord.hindi}</span>
-          </div>
-          <div className="flex items-center gap-1 shrink-0">
-            {speechSupported && selectedWordLoc && (
-              <button
-                type="button"
-                onClick={() =>
-                  playFrom(
-                    currentSpeechBlocks,
-                    selectedWordLoc.blockIndex,
-                    selectedWordLoc.charOffset
-                  )
-                }
-                className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-700 px-2 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
-              >
-                <Play className="h-3 w-3" />
-                यहीं से आगे
-              </button>
-            )}
-            {speechSupported && (
-              <button
-                type="button"
-                onClick={() => speakWord(selectedWord.clean)}
-                aria-label="सुनें"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-700 text-white"
-              >
-                <Volume2 className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                onToggleSaveWord({
-                  word: selectedWord.clean,
-                  pron: selectedWord.pron,
-                  hindi: selectedWord.hindi,
-                })
-              }
-              aria-label="शब्द सहेजें"
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
-                isWordSaved(selectedWord.clean)
-                  ? 'border-emerald-700 bg-emerald-50 text-emerald-800'
-                  : 'border-slate-300 bg-white text-slate-700'
-              }`}
-            >
-              {isWordSaved(selectedWord.clean) ? (
-                <BookmarkCheck className="h-3.5 w-3.5" />
-              ) : (
-                <Bookmark className="h-3.5 w-3.5" />
+        <section className="rounded-2xl border border-blue-200 bg-blue-50/90 p-3 space-y-2">
+          {(() => {
+            const practice = splitWordForPractice(selectedWord.clean);
+            const isTicked = tickedSet.has(selectedWord.clean.toLowerCase());
+            return (
+              <>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-baseline gap-1.5 text-sm">
+                      <span className="font-bold text-slate-900">{selectedWord.clean}</span>
+                      <span className="text-slate-400">·</span>
+                      <span className="font-semibold text-blue-800">{selectedWord.pron}</span>
+                      <span className="text-slate-400">·</span>
+                      <span className="font-semibold text-emerald-800">{selectedWord.hindi}</span>
+                    </div>
+                    {practice.chunksEn.length > 1 && (
+                      <div className="text-[11px] font-medium text-slate-700">
+                        टुकड़ों में:{' '}
+                        <span className="font-semibold text-slate-900">
+                          {practice.chunksEn.join(' · ')}
+                        </span>{' '}
+                        <span className="text-blue-800">
+                          ({practice.chunksPron.join(' · ')})
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        toggleTickWord({
+                          word: selectedWord.clean,
+                          pron: selectedWord.pron,
+                          hindi: selectedWord.hindi,
+                        })
+                      }
+                      className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap ${
+                        isTicked
+                          ? 'border-amber-600 bg-amber-100 text-amber-950'
+                          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
+                      }`}
+                    >
+                      {isTicked ? (
+                        <CheckSquare className="h-3.5 w-3.5 text-amber-700" />
+                      ) : (
+                        <Square className="h-3.5 w-3.5 text-slate-500" />
+                      )}
+                      {isTicked ? 'टिक है' : 'टिक करें'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onToggleSaveWord({
+                          word: selectedWord.clean,
+                          pron: selectedWord.pron,
+                          hindi: selectedWord.hindi,
+                        })
+                      }
+                      aria-label="शब्द सहेजें"
+                      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
+                        isWordSaved(selectedWord.clean)
+                          ? 'border-emerald-700 bg-emerald-50 text-emerald-800'
+                          : 'border-slate-300 bg-white text-slate-700'
+                      }`}
+                    >
+                      {isWordSaved(selectedWord.clean) ? (
+                        <BookmarkCheck className="h-3.5 w-3.5" />
+                      ) : (
+                        <Bookmark className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedWord(null)}
+                      aria-label="बंद करें"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {speechSupported && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-t border-blue-200/70 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => speakWordSlowRepeat(selectedWord.clean)}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-700 px-2.5 text-[11px] font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      धीरे दोबारा सुनें
+                    </button>
+                    {practice.chunksEn.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          speakWordBreakdown(practice.chunksEn, selectedWord.clean)
+                        }
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-300 bg-white px-2.5 text-[11px] font-semibold text-blue-900 hover:bg-blue-100 whitespace-nowrap"
+                      >
+                        <Volume2 className="h-3 w-3" />
+                        टुकड़ों में सुनें
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakWordInHindi(
+                          selectedWord.clean,
+                          selectedWord.hindi,
+                          selectedWord.foundInDict
+                        )
+                      }
+                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
+                    >
+                      <Volume2 className="h-3 w-3" />
+                      हिंदी अर्थ सुनें
+                    </button>
+                    {selectedWordLoc && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const para = paragraphs[selectedWordLoc.blockIndex];
+                            const line = lines[selectedWordLoc.blockIndex];
+                            if (!showLineMode && para) {
+                              const sMatch =
+                                selectedWordLoc.sentenceIndex !== undefined
+                                  ? para.sentences[selectedWordLoc.sentenceIndex]
+                                  : para.sentences.find((s) =>
+                                      s.words.some((w) => w.clean === selectedWord.clean)
+                                    );
+                              if (sMatch) {
+                                speakLine(
+                                  sMatch.english,
+                                  selectedWordLoc.blockIndex,
+                                  sMatch.hindi,
+                                  true
+                                );
+                                return;
+                              }
+                            } else if (line) {
+                              speakLine(line.english, selectedWordLoc.blockIndex, line.hindi, true);
+                              return;
+                            }
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-700 bg-white px-2.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-50 whitespace-nowrap"
+                        >
+                          <Volume2 className="h-3 w-3" />
+                          यह 1 लाइन + हिंदी
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            playFrom(
+                              currentSpeechBlocks,
+                              selectedWordLoc.blockIndex,
+                              selectedWordLoc.charOffset,
+                              autoStopLines,
+                              currentHindiBlocks
+                            )
+                          }
+                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                        >
+                          <Play className="h-3 w-3" />
+                          यहीं से आगे
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </section>
+      )}
+
+      {/* Ticked Difficult Words Quick Replay Bar */}
+      {tickedWords.length > 0 && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50/80 p-2.5 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-amber-950">
+              ✓ टिक किए कठिन शब्द ({tickedWords.length}) — सुनने के लिए टैप करें
+            </span>
+            <div className="flex items-center gap-1.5">
+              {speechSupported && (
+                <button
+                  type="button"
+                  onClick={() => speakTickedList(tickedWords)}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-amber-700 px-2 text-[10px] font-semibold text-white hover:bg-amber-800 whitespace-nowrap"
+                >
+                  <Volume2 className="h-3 w-3" />
+                  सब सुनें
+                </button>
               )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedWord(null)}
-              aria-label="बंद करें"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+              <button
+                type="button"
+                onClick={() => setTickedWords([])}
+                className="text-[10px] font-semibold text-amber-900 hover:underline"
+              >
+                साफ़ करें
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {tickedWords.map((item) => (
+              <button
+                key={`tick-${item.word}`}
+                type="button"
+                onClick={() => {
+                  setSelectedWord({
+                    raw: item.word,
+                    clean: item.word,
+                    pron: item.pron,
+                    hindi: item.hindi,
+                    foundInDict: true,
+                  });
+                  setSelectedWordLoc(null);
+                  speakWordSlowRepeat(item.word);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-900 hover:bg-amber-100"
+              >
+                <span className="text-amber-700">✓</span>
+                <span>{item.word}</span>
+                <span className="text-blue-700">({item.pron})</span>
+              </button>
+            ))}
           </div>
         </section>
       )}
@@ -605,6 +866,8 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 
                                 const isWordSelected =
                                   selectedWord?.clean && selectedWord.clean === token.clean;
+                                const isWordTicked =
+                                  token.clean && tickedSet.has(token.clean.toLowerCase());
 
                                 return (
                                   <React.Fragment key={`${sent.id}-w-${wIdx}`}>
@@ -627,6 +890,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                                       onClick={() =>
                                         handleWordClick(token, {
                                           blockIndex: pIdx,
+                                          sentenceIndex: sIdx,
                                           charOffset: Math.max(0, off.start),
                                         })
                                       }
@@ -635,9 +899,16 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                                           ? 'bg-blue-700 text-white'
                                           : isSpokenWord
                                             ? 'bg-amber-300 text-slate-950 font-semibold'
-                                            : 'hover:bg-blue-200/60'
+                                            : isWordTicked
+                                              ? 'bg-amber-100 text-amber-950 underline decoration-amber-600 decoration-2'
+                                              : 'hover:bg-blue-200/60'
                                       }`}
                                     >
+                                      {isWordTicked && (
+                                        <span className="mr-0.5 text-[10px] font-bold text-amber-700">
+                                          ✓
+                                        </span>
+                                      )}
                                       {token.raw}
                                     </button>{' '}
                                   </React.Fragment>
@@ -701,9 +972,23 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 
             {(activePane === 'all' || activePane === 'hindi') && (
               <div className={activePane === 'all' ? 'border-t border-slate-100 pt-3' : ''}>
-                <h2 className="text-[11px] font-semibold text-emerald-700">
-                  3. हिंदी अनुवाद
-                </h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[11px] font-semibold text-emerald-700">
+                    3. हिंदी अनुवाद (क्या लिखा है)
+                  </h2>
+                  {speechSupported && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        speakHindiBlock(paragraphs.map((p) => p.hindi).join(' '))
+                      }
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
+                    >
+                      <Volume2 className="h-3 w-3" />
+                      हिंदी सुनें
+                    </button>
+                  )}
+                </div>
                 <div className="mt-1.5 space-y-2">
                   {paragraphs.map((para, pIdx) => (
                     <p
@@ -798,11 +1083,12 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     <div className="flex flex-col items-end gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={() => speakLine(line.english, index)}
-                        aria-label="यह लाइन सुनें"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-blue-700"
+                        onClick={() => speakLine(line.english, index, line.hindi, true)}
+                        aria-label="यह 1 लाइन इंग्लिश और हिंदी में सुनें"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-[10px] font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
                       >
                         <Volume2 className="h-3.5 w-3.5" />
+                        सुनें+हिंदी
                       </button>
                       <button
                         type="button"
@@ -810,7 +1096,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           playFrom(
                             lines.map((l) => l.english),
                             index,
-                            0
+                            0,
+                            autoStopLines,
+                            lines.map((l) => l.hindi)
                           )
                         }
                         className="inline-flex h-7 items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 text-[10px] font-semibold text-emerald-800 border border-emerald-200 whitespace-nowrap"
@@ -851,7 +1139,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handlePlayFullPage}
+                  onClick={() => handlePlayFullPage()}
                   className="inline-flex min-h-[34px] items-center rounded-xl border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
                 >
                   शुरू से

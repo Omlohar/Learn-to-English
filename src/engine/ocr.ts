@@ -64,20 +64,65 @@ export async function preprocessImageForOCR(
   });
 }
 
+declare global {
+  interface Window {
+    __SINGLE_FILE_HTML__?: boolean;
+    __OFFLINE_OCR_BUNDLE__?: {
+      workerCode: string;
+      coreCode: string;
+      langBase64: string;
+    };
+  }
+}
+
 export async function runOfflineOCR(
   imageDataUrl: string,
   onProgress?: (progress: number, statusLabel: string) => void
 ): Promise<{ text: string; confidence: number }> {
   onProgress?.(5, 'ऑफ़लाइन OCR इंजन शुरू हो रहा है...');
 
-  const workerUrl = new URL('ocr/worker.min.js', window.location.href).href;
-  const coreUrl = new URL('ocr/core', window.location.href).href;
-  const langUrl = new URL('ocr/lang', window.location.href).href;
+  const embeddedBundle =
+    typeof window !== 'undefined' ? window.__OFFLINE_OCR_BUNDLE__ : undefined;
+
+  let blobWorkerUrl: string | null = null;
+  let workerPath = new URL('ocr/worker.min.js', window.location.href).href;
+  let corePath = new URL('ocr/core', window.location.href).href;
+  let langPath = new URL('ocr/lang', window.location.href).href;
+
+  if (embeddedBundle) {
+    const fetchShim = `(function(){
+      var b64 = ${JSON.stringify(embeddedBundle.langBase64)};
+      var bin = atob(b64);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var origFetch = self.fetch ? self.fetch.bind(self) : null;
+      self.fetch = function(input, init) {
+        var url = typeof input === 'string' ? input : (input && input.url) || '';
+        if (url.indexOf('eng.traineddata') !== -1) {
+          return Promise.resolve(new Response(bytes.slice(), {
+            status: 200,
+            headers: { 'Content-Type': 'application/gzip' }
+          }));
+        }
+        if (origFetch) return origFetch(input, init);
+        return Promise.reject(new Error('Offline standalone mode'));
+      };
+    })();`;
+    const workerBlob = new Blob(
+      [fetchShim, '\n', embeddedBundle.coreCode, '\n', embeddedBundle.workerCode],
+      { type: 'application/javascript' }
+    );
+    blobWorkerUrl = URL.createObjectURL(workerBlob);
+    workerPath = blobWorkerUrl;
+    corePath = 'https://offline.local/core';
+    langPath = 'https://offline.local/lang';
+  }
 
   const worker = await createWorker('eng', OEM.LSTM_ONLY, {
-    workerPath: workerUrl,
-    corePath: coreUrl,
-    langPath: langUrl,
+    workerPath,
+    corePath,
+    langPath,
+    cacheMethod: embeddedBundle ? 'none' : 'write',
     workerBlobURL: false,
     gzip: true,
     logger: (msg) => {
@@ -104,6 +149,9 @@ export async function runOfflineOCR(
     };
   } finally {
     await worker.terminate();
+    if (blobWorkerUrl) {
+      URL.revokeObjectURL(blobWorkerUrl);
+    }
   }
 }
 
