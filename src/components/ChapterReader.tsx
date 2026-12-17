@@ -16,6 +16,12 @@ import {
   X,
 } from 'lucide-react';
 import { splitIntoParagraphs, splitIntoReadableLines } from '../engine/ocr';
+import { translateSentencesOnline } from '../engine/onlineTranslate';
+import {
+  ONLINE_EN_IN_VOICE_ID,
+  ONLINE_EN_US_VOICE_ID,
+  ONLINE_HINDI_VOICE_ID,
+} from '../engine/onlineTts';
 import { splitWordForPractice } from '../engine/phonetics';
 import {
   TranslatedLine,
@@ -29,6 +35,7 @@ import { SpeechMode, useOfflineSpeech } from '../hooks/useOfflineSpeech';
 interface ChapterReaderProps {
   title: string;
   rawText: string;
+  preferOnline?: boolean;
   onUpdateText: (newTitle: string, newText: string) => void;
   onSaveChapter: (title: string, rawText: string) => void;
   onBackToScan: () => void;
@@ -41,6 +48,7 @@ type ReaderPane = 'all' | 'english' | 'pron' | 'hindi';
 export const ChapterReader: React.FC<ChapterReaderProps> = ({
   title,
   rawText,
+  preferOnline = false,
   onUpdateText,
   onSaveChapter,
   onBackToScan,
@@ -48,6 +56,8 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   onToggleSaveWord,
 }) => {
   const [activePane, setActivePane] = useState<ReaderPane>('all');
+  const [onlineHindiMap, setOnlineHindiMap] = useState<Record<string, string>>({});
+  const [isEnhancingOnline, setIsEnhancingOnline] = useState(false);
   const [showLineMode, setShowLineMode] = useState(false);
   const [showWordsDrawer, setShowWordsDrawer] = useState(false);
   const [selectedWord, setSelectedWord] = useState<WordToken | null>(null);
@@ -83,6 +93,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const {
     isSupported: speechSupported,
     hasHindiVoice,
+    hindiVoices,
+    hindiVoiceName,
+    setHindiVoiceName,
     isSpeakingAll,
     isPaused,
     speechMode,
@@ -96,11 +109,15 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     setAutoStopLines,
     rate,
     setRate,
+    voices,
+    voiceName,
+    setVoiceName,
     speakWord,
     speakWordSlowRepeat,
     speakWordBreakdown,
     speakWordInHindi,
     speakHindiBlock,
+    speakEnglishTest,
     speakTickedList,
     speakLine,
     playChapter,
@@ -108,17 +125,78 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     pause,
     resume,
     stop,
-  } = useOfflineSpeech();
+  } = useOfflineSpeech(preferOnline);
 
-  const paragraphs: TranslatedParagraph[] = useMemo(() => {
+  const offlineParagraphs: TranslatedParagraph[] = useMemo(() => {
     const blocks = splitIntoParagraphs(rawText);
     return blocks.map((block, idx) => translateParagraphToHindi(block, idx));
   }, [rawText]);
 
-  const lines: TranslatedLine[] = useMemo(() => {
+  const offlineLines: TranslatedLine[] = useMemo(() => {
     const rawLines = splitIntoReadableLines(rawText);
     return rawLines.map((line, idx) => translateLineToHindi(line, idx));
   }, [rawText]);
+
+  useEffect(() => {
+    if (!preferOnline) {
+      setIsEnhancingOnline(false);
+      return;
+    }
+    const sentenceSet = new Set<string>();
+    for (const p of offlineParagraphs) {
+      for (const s of p.sentences) {
+        if (s.english.trim()) sentenceSet.add(s.english.trim());
+      }
+    }
+    for (const l of offlineLines) {
+      if (l.english.trim()) sentenceSet.add(l.english.trim());
+    }
+    const uniqueSentences = Array.from(sentenceSet);
+    if (uniqueSentences.length === 0) return;
+
+    const controller = new AbortController();
+    setIsEnhancingOnline(true);
+    translateSentencesOnline(uniqueSentences, controller.signal)
+      .then((map) => {
+        if (!controller.signal.aborted && Object.keys(map).length > 0) {
+          setOnlineHindiMap((prev) => ({ ...prev, ...map }));
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsEnhancingOnline(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [preferOnline, offlineParagraphs, offlineLines]);
+
+  const paragraphs: TranslatedParagraph[] = useMemo(() => {
+    if (!preferOnline) return offlineParagraphs;
+    return offlineParagraphs.map((para) => {
+      const updatedSentences = para.sentences.map((s) => {
+        const better = onlineHindiMap[s.english.trim()];
+        return better ? { ...s, hindi: better } : s;
+      });
+      return {
+        ...para,
+        sentences: updatedSentences,
+        hindi: updatedSentences.map((s) => s.hindi).join(' '),
+      };
+    });
+  }, [offlineParagraphs, onlineHindiMap, preferOnline]);
+
+  const lines: TranslatedLine[] = useMemo(() => {
+    if (!preferOnline) return offlineLines;
+    return offlineLines.map((l) => {
+      const better = onlineHindiMap[l.english.trim()];
+      return better ? { ...l, hindi: better } : l;
+    });
+  }, [offlineLines, onlineHindiMap, preferOnline]);
+
+  const hasOnlineEnhanced =
+    preferOnline &&
+    paragraphs.some((p) => p.sentences.some((s) => Boolean(onlineHindiMap[s.english.trim()])));
 
   const uniqueWords = useMemo(() => {
     const seen = new Set<string>();
@@ -140,6 +218,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 
   const currentHindiBlocks = useMemo(
     () => (!showLineMode ? paragraphs.map((p) => p.hindi) : lines.map((l) => l.hindi)),
+    [lines, paragraphs, showLineMode]
+  );
+
+  const currentHindiSentences = useMemo(
+    () =>
+      !showLineMode
+        ? paragraphs.map((p) => p.sentences.map((s) => s.hindi))
+        : lines.map((l) => [l.hindi]),
     [lines, paragraphs, showLineMode]
   );
 
@@ -169,11 +255,11 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   }, [activeSentenceRange]);
 
   const handlePlayFullPage = (modeOverride?: SpeechMode) => {
-    playChapter(currentSpeechBlocks, currentHindiBlocks, modeOverride);
+    playChapter(currentSpeechBlocks, currentHindiBlocks, modeOverride, currentHindiSentences);
   };
 
   const handleResumeHere = () => {
-    resume(currentSpeechBlocks, currentHindiBlocks);
+    resume(currentSpeechBlocks, currentHindiBlocks, currentHindiSentences);
   };
 
   const handleWordClick = (
@@ -392,9 +478,78 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 ))}
               </div>
             </div>
-            {speechMode !== 'en' && !hasHindiVoice && (
-              <p className="text-[10px] font-medium text-amber-800">
-                यदि हिंदी आवाज़ साफ़ न बोले तो फ़ोन की TTS सेटिंग में Hindi (भारत) आवाज़ चुनें।
+            {speechMode !== 'hi' && (preferOnline || voices.length > 0) && (
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[10px] font-semibold text-slate-600 whitespace-nowrap">
+                  इंग्लिश आवाज़:
+                </span>
+                <div className="flex items-center gap-1.5 flex-1 max-w-[270px]">
+                  <select
+                    value={voiceName}
+                    onChange={(e) => setVoiceName(e.target.value)}
+                    className="h-7 flex-1 min-w-0 rounded-md border border-slate-200 bg-white px-2 text-[10px] font-medium text-slate-800 focus:border-blue-700 focus:outline-none"
+                  >
+                    {preferOnline && (
+                      <>
+                        <option value={ONLINE_EN_IN_VOICE_ID}>
+                          ऑनलाइन भारतीय इंग्लिश (स्वतः)
+                        </option>
+                        <option value={ONLINE_EN_US_VOICE_ID}>
+                          ऑनलाइन इंग्लिश (US)
+                        </option>
+                      </>
+                    )}
+                    {voices.map((v) => (
+                      <option key={v.name} value={v.name}>
+                        {v.name} {v.localService ? '(फ़ोन ऑफ़लाइन)' : '(फ़ोन ऑनलाइन)'}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => speakEnglishTest('Hello, this is clear English reading voice.')}
+                    className="inline-flex h-7 items-center rounded-md border border-blue-300 bg-blue-50 px-2 text-[10px] font-semibold text-blue-900 hover:bg-blue-100 whitespace-nowrap shrink-0"
+                  >
+                    टेस्ट
+                  </button>
+                </div>
+              </div>
+            )}
+            {speechMode !== 'en' && (preferOnline || hindiVoices.length > 0) && (
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="text-[10px] font-semibold text-slate-600 whitespace-nowrap">
+                  हिंदी आवाज़:
+                </span>
+                <div className="flex items-center gap-1.5 flex-1 max-w-[270px]">
+                  <select
+                    value={hindiVoiceName}
+                    onChange={(e) => setHindiVoiceName(e.target.value)}
+                    className="h-7 flex-1 min-w-0 rounded-md border border-slate-200 bg-white px-2 text-[10px] font-medium text-slate-800 focus:border-blue-700 focus:outline-none"
+                  >
+                    {preferOnline && (
+                      <option value={ONLINE_HINDI_VOICE_ID}>
+                        ऑनलाइन साफ़ हिंदी आवाज़ (स्वतः)
+                      </option>
+                    )}
+                    {hindiVoices.map((v) => (
+                      <option key={v.name} value={v.name}>
+                        {v.name} {v.localService ? '(फ़ोन ऑफ़लाइन)' : '(फ़ोन ऑनलाइन)'}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => speakHindiBlock('नमस्ते, यह साफ़ हिंदी आवाज़ की जाँच है।')}
+                    className="inline-flex h-7 items-center rounded-md border border-emerald-300 bg-emerald-50 px-2 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
+                  >
+                    टेस्ट
+                  </button>
+                </div>
+              </div>
+            )}
+            {speechMode !== 'en' && !preferOnline && !hasHindiVoice && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] leading-relaxed font-medium text-amber-950">
+                ऑफ़लाइन हिंदी आवाज़ आपके Android फ़ोन में डाउनलोड नहीं है। "ऑटो / ऑनलाइन" चुनें या फ़ोन की <strong>Settings → Text-to-speech output → Google Speech → Install voice data → Hindi (India)</strong> डाउनलोड करें।
               </p>
             )}
           </div>
@@ -680,7 +835,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                               selectedWordLoc.blockIndex,
                               selectedWordLoc.charOffset,
                               autoStopLines,
-                              currentHindiBlocks
+                              currentHindiBlocks,
+                              undefined,
+                              currentHindiSentences
                             )
                           }
                           className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
@@ -973,9 +1130,20 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {(activePane === 'all' || activePane === 'hindi') && (
               <div className={activePane === 'all' ? 'border-t border-slate-100 pt-3' : ''}>
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-[11px] font-semibold text-emerald-700">
-                    3. हिंदी अनुवाद (क्या लिखा है)
-                  </h2>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <h2 className="text-[11px] font-semibold text-emerald-700 truncate">
+                      3. हिंदी अनुवाद (क्या लिखा है)
+                    </h2>
+                    {preferOnline && (
+                      <span className="text-[10px] font-semibold text-blue-700 whitespace-nowrap">
+                        {isEnhancingOnline
+                          ? '· ऑनलाइन सुधार...'
+                          : hasOnlineEnhanced
+                            ? '· ऑनलाइन शुद्ध'
+                            : ''}
+                      </span>
+                    )}
+                  </div>
                   {speechSupported && (
                     <button
                       type="button"
@@ -1098,7 +1266,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                             index,
                             0,
                             autoStopLines,
-                            lines.map((l) => l.hindi)
+                            lines.map((l) => l.hindi),
+                            undefined,
+                            lines.map((l) => [l.hindi])
                           )
                         }
                         className="inline-flex h-7 items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 text-[10px] font-semibold text-emerald-800 border border-emerald-200 whitespace-nowrap"

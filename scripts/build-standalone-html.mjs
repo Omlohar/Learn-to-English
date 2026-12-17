@@ -89,6 +89,7 @@ const standaloneHtml = `<!doctype html>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
     <title>PadhoGuide — ऑफ़लाइन इंग्लिश से हिंदी रीडर</title>
     <meta name="description" content="बिना इंटरनेट और बिना किसी API खर्च के इंग्लिश किताब के चैप्टर की फोटो खींचकर उसका उच्चारण (कैसे पढ़ें) और हिंदी अनुवाद देखें।" />
     <meta name="theme-color" content="#1D4ED8" />

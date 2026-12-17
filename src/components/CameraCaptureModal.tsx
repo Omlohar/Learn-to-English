@@ -135,37 +135,37 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
                 ref={videoRef}
                 playsInline
                 muted
-                className="h-full w-full object-cover"
+                className="h-full w-full object-contain"
               />
               {/* Guide frame for page alignment */}
-              <div className="pointer-events-none absolute inset-6 rounded-xl border-2 border-dashed border-white/50" />
-              <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-lg bg-slate-950/75 px-3 py-1 text-xs text-slate-200 whitespace-nowrap">
-                रोशनी में किताब को सीधा रखकर फ़ोटो लें
+              <div className="pointer-events-none absolute inset-4 rounded-xl border-2 border-dashed border-white/45" />
+              <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-lg bg-slate-950/80 px-3 py-1 text-xs text-slate-100 whitespace-nowrap">
+                पन्ने को सीधा और रोशनी में रखें · छाया से बचें
               </p>
             </>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-800 px-5 py-4">
           <button
             type="button"
             onClick={() =>
               setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
             }
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
           >
             <RefreshCw className="h-4 w-4" />
             कैमरा बदलें
           </button>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => fileFallbackRef.current?.click()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
             >
               <Upload className="h-4 w-4" />
-              गैलरी
+              फ़ोन कैमरा / गैलरी
             </button>
             {!errorMsg && (
               <button
