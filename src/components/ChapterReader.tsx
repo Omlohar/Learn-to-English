@@ -6,6 +6,7 @@ import {
   Check,
   CheckSquare,
   Edit3,
+  Image as ImageIcon,
   ListChecks,
   Pause,
   Play,
@@ -35,6 +36,7 @@ import { SpeechMode, useOfflineSpeech } from '../hooks/useOfflineSpeech';
 interface ChapterReaderProps {
   title: string;
   rawText: string;
+  sourceImage?: string | null;
   preferOnline?: boolean;
   onUpdateText: (newTitle: string, newText: string) => void;
   onSaveChapter: (title: string, rawText: string) => void;
@@ -48,6 +50,7 @@ type ReaderPane = 'all' | 'english' | 'pron' | 'hindi';
 export const ChapterReader: React.FC<ChapterReaderProps> = ({
   title,
   rawText,
+  sourceImage = null,
   preferOnline = false,
   onUpdateText,
   onSaveChapter,
@@ -59,6 +62,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const [onlineHindiMap, setOnlineHindiMap] = useState<Record<string, string>>({});
   const [isEnhancingOnline, setIsEnhancingOnline] = useState(false);
   const [showLineMode, setShowLineMode] = useState(false);
+  const [showSourcePhoto, setShowSourcePhoto] = useState(false);
   const [showWordsDrawer, setShowWordsDrawer] = useState(false);
   const [selectedWord, setSelectedWord] = useState<WordToken | null>(null);
   const [selectedWordLoc, setSelectedWordLoc] = useState<{
@@ -80,7 +84,12 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
       return [];
     }
   });
-  const activeSentenceRef = useRef<HTMLSpanElement | null>(null);
+  const activeSentenceRef = useRef<HTMLDivElement | null>(null);
+  const activePronRef = useRef<HTMLDivElement | null>(null);
+  const activeHindiRef = useRef<HTMLSpanElement | null>(null);
+  const activeLineCardRef = useRef<HTMLElement | null>(null);
+  const lastCenteredKeyRef = useRef<string | null>(null);
+  const readerContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     try {
@@ -244,15 +253,163 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     });
   };
 
-  // Smoothly scroll the currently highlighted sentence into view as reading moves line by line
+  // Auto-fit font size so every scanned photo line stays on 1 exact line without horizontal clipping
   useEffect(() => {
-    if (activeSentenceRange && activeSentenceRef.current) {
-      activeSentenceRef.current.scrollIntoView({
-        block: 'nearest',
+    const el = readerContainerRef.current;
+    if (!el || typeof document === 'undefined') return;
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const allPhotoLines = paragraphs.flatMap((p) => p.photoLines);
+    let maxEnAt16 = 0;
+    let maxPronAt16 = 0;
+
+    ctx.font = '600 16px "Plus Jakarta Sans", system-ui, sans-serif';
+    for (const pl of allPhotoLines) {
+      const w = ctx.measureText(pl.english).width + pl.tokens.length * 4 + 14;
+      if (w > maxEnAt16) maxEnAt16 = w;
+    }
+
+    ctx.font = '500 16px "Noto Sans Devanagari", system-ui, sans-serif';
+    for (const pl of allPhotoLines) {
+      const w = ctx.measureText(pl.pronunciation).width + pl.tokens.length * 2 + 12;
+      if (w > maxPronAt16) maxPronAt16 = w;
+    }
+
+    let lastAppliedWidth = -1;
+    let rafId: number | null = null;
+
+    const applyFittedSizes = () => {
+      const boxWidth = el.clientWidth;
+      if (!boxWidth || boxWidth === lastAppliedWidth) return;
+      lastAppliedWidth = boxWidth;
+
+      // Default full-width card: 28px horizontal card padding + 26px line number column + 8px safety buffer
+      const availFull = Math.max(180, boxWidth - 62);
+      // Line-by-line card also reserves ~82px for the right-side audio buttons
+      const availLine = Math.max(130, boxWidth - 138);
+
+      const fitEnFull =
+        maxEnAt16 > 0 ? Math.min(15, Math.max(8, (availFull / maxEnAt16) * 16)) : 14;
+      const fitPronFull =
+        maxPronAt16 > 0 ? Math.min(15, Math.max(8, (availFull / maxPronAt16) * 16)) : 14;
+      const fitEnLine =
+        maxEnAt16 > 0 ? Math.min(14, Math.max(7.5, (availLine / maxEnAt16) * 16)) : 13;
+      const fitPronLine =
+        maxPronAt16 > 0 ? Math.min(13, Math.max(7.5, (availLine / maxPronAt16) * 16)) : 12;
+
+      el.style.setProperty('--pg-en-size', `${fitEnFull.toFixed(2)}px`);
+      el.style.setProperty('--pg-pron-size', `${fitPronFull.toFixed(2)}px`);
+      el.style.setProperty('--pg-line-en-size', `${fitEnLine.toFixed(2)}px`);
+      el.style.setProperty('--pg-line-pron-size', `${fitPronLine.toFixed(2)}px`);
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        applyFittedSizes();
+      });
+    };
+
+    applyFittedSizes();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(scheduleUpdate);
+      ro.observe(el);
+      return () => {
+        ro.disconnect();
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+      };
+    }
+    window.addEventListener('resize', scheduleUpdate);
+    return () => {
+      window.removeEventListener('resize', scheduleUpdate);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [paragraphs]);
+
+  const activePhotoLineIdx = useMemo(() => {
+    if (!activeSentenceRange || showLineMode) return null;
+    const para = paragraphs[activeSentenceRange.blockIndex];
+    if (!para) return null;
+
+    if (activeWordCharIndex !== null) {
+      for (let i = 0; i < para.photoLines.length; i++) {
+        if (
+          para.photoLines[i].tokens.some(
+            (t) =>
+              t.sentenceIndex === activeSentenceRange.sentenceIndex &&
+              activeWordCharIndex >= t.charStart &&
+              activeWordCharIndex < t.charEnd
+          )
+        ) {
+          return { pIdx: activeSentenceRange.blockIndex, lIdx: i };
+        }
+      }
+    }
+
+    for (let i = 0; i < para.photoLines.length; i++) {
+      if (
+        para.photoLines[i].tokens.some(
+          (t) => t.sentenceIndex === activeSentenceRange.sentenceIndex
+        )
+      ) {
+        return { pIdx: activeSentenceRange.blockIndex, lIdx: i };
+      }
+    }
+    return null;
+  }, [activeSentenceRange, activeWordCharIndex, paragraphs, showLineMode]);
+
+  // Smoothly scroll the currently spoken line into the exact middle of the display
+  useEffect(() => {
+    if (!isSpeakingAll && !isPaused && !activeSentenceRange && activeLineIndex === null) {
+      lastCenteredKeyRef.current = null;
+      return;
+    }
+
+    let targetEl: HTMLElement | null = null;
+    let key: string | null = null;
+
+    if (showLineMode && activeLineIndex !== null) {
+      targetEl = activeLineCardRef.current;
+      key = `card-${activeLineIndex}`;
+    } else if (!showLineMode && activeSentenceRange) {
+      const pIdx = activeSentenceRange.blockIndex;
+      const sIdx = activeSentenceRange.sentenceIndex;
+      if (activePane === 'hindi' || (activePane === 'all' && speechMode === 'hi')) {
+        targetEl = activeHindiRef.current;
+        key = `hi-${pIdx}-${sIdx}`;
+      } else if (activePane === 'pron' && activePhotoLineIdx) {
+        targetEl = activePronRef.current;
+        key = `pron-${activePhotoLineIdx.pIdx}-${activePhotoLineIdx.lIdx}`;
+      } else if (activePhotoLineIdx) {
+        targetEl = activeSentenceRef.current;
+        key = `en-${activePhotoLineIdx.pIdx}-${activePhotoLineIdx.lIdx}`;
+      }
+    }
+
+    if (targetEl && key && key !== lastCenteredKeyRef.current) {
+      lastCenteredKeyRef.current = key;
+      targetEl.scrollIntoView({
+        block: 'center',
         behavior: 'smooth',
       });
     }
-  }, [activeSentenceRange]);
+  }, [
+    activeLineIndex,
+    activePane,
+    activePhotoLineIdx,
+    activeSentenceRange,
+    isPaused,
+    isSpeakingAll,
+    showLineMode,
+    speechMode,
+  ]);
 
   const handlePlayFullPage = (modeOverride?: SpeechMode) => {
     playChapter(currentSpeechBlocks, currentHindiBlocks, modeOverride, currentHindiSentences);
@@ -284,32 +441,18 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     setTimeout(() => setJustSaved(false), 2200);
   };
 
-  // Helper to get character offsets of each sentence & word inside paragraph
-  const getSentenceWordOffsets = (para: TranslatedParagraph) => {
-    let sentCursor = 0;
-    return para.sentences.map((sent) => {
-      const sIdx = para.english.indexOf(sent.english, sentCursor);
-      const sentStart = sIdx !== -1 ? sIdx : sentCursor;
-      const sentEnd = sentStart + sent.english.length;
-      sentCursor = sentEnd;
-
-      let wCursor = sentStart;
-      const wordOffsets = sent.words.map((w) => {
-        const wIdx = para.english.indexOf(w.raw, wCursor);
-        if (wIdx !== -1) {
-          const range = { start: wIdx, end: wIdx + w.raw.length };
-          wCursor = range.end;
-          return range;
-        }
-        return { start: -1, end: -1 };
-      });
-
-      return { sentStart, sentEnd, wordOffsets };
-    });
-  };
+  const paragraphLineOffsets = useMemo(() => {
+    const offsets: number[] = [];
+    let running = 0;
+    for (const p of paragraphs) {
+      offsets.push(running);
+      running += p.photoLines.length;
+    }
+    return offsets;
+  }, [paragraphs]);
 
   return (
-    <div className="space-y-2.5 pb-12">
+    <div ref={readerContainerRef} className="space-y-2.5 pb-12">
       {/* Compact Mobile Top Controls */}
       <section className="rounded-2xl border border-slate-200 bg-white p-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -584,6 +727,20 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           )}
 
           <div className="flex items-center gap-1.5">
+            {sourceImage && (
+              <button
+                type="button"
+                onClick={() => setShowSourcePhoto((v) => !v)}
+                className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap ${
+                  showSourcePhoto
+                    ? 'border-emerald-700 bg-emerald-50 text-emerald-900'
+                    : 'border-slate-200 bg-white text-slate-700'
+                }`}
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                फ़ोटो
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowWordsDrawer((v) => !v)}
@@ -612,6 +769,31 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Optional Original Scanned Photo Drawer for 1:1 Line Comparison */}
+        {sourceImage && showSourcePhoto && (
+          <div className="space-y-1.5 border-t border-slate-100 pt-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-slate-600">
+                आपकी खींची हुई असली फ़ोटो (लाइन मिलाने के लिए)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowSourcePhoto(false)}
+                className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
+              >
+                छुपाएँ
+              </button>
+            </div>
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-900/5">
+              <img
+                src={sourceImage}
+                alt="स्कैन की गई किताब का पेज"
+                className="max-h-[260px] w-full object-contain"
+              />
+            </div>
+          </div>
+        )}
 
         {/* Colored Dot Legend when Reading or Paused */}
         {(isSpeakingAll || isPaused || startMarker) && (
@@ -966,115 +1148,119 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {(activePane === 'all' || activePane === 'english') && (
               <div>
                 <h2 className="text-[11px] font-semibold text-slate-500">
-                  1. इंग्लिश पाठ (शब्द पर टैप करें)
+                  1. इंग्लिश पाठ — फ़ोटो जैसी हूबहू लाइनें (शब्द पर टैप करें)
                 </h2>
-                <div className="mt-1.5 space-y-2.5">
+                <div className="mt-2 space-y-3">
                   {paragraphs.map((para, pIdx) => {
-                    const sentenceMeta = getSentenceWordOffsets(para);
+                    const baseLineNum = paragraphLineOffsets[pIdx] || 0;
 
                     return (
-                      <p key={para.id} className="text-[15px] leading-[1.85] text-slate-900">
-                        {para.sentences.map((sent, sIdx) => {
-                          const meta = sentenceMeta[sIdx];
-                          const isActiveSentence =
-                            activeSentenceRange?.blockIndex === pIdx &&
-                            activeSentenceRange?.sentenceIndex === sIdx;
-                          const isMarkerInSentence =
-                            startMarker?.blockIndex === pIdx &&
-                            startMarker?.sentenceIndex === sIdx;
+                      <div key={para.id} className="space-y-1">
+                        {para.photoLines.map((pLine, lIdx) => {
+                          const displayLineNo = String(baseLineNum + lIdx + 1).padStart(2, '0');
+                          const isCurrentActiveLine =
+                            activePhotoLineIdx?.pIdx === pIdx && activePhotoLineIdx?.lIdx === lIdx;
 
                           return (
-                            <span
-                              key={sent.id}
-                              ref={isActiveSentence ? activeSentenceRef : undefined}
-                              className={`rounded-md transition-colors box-decoration-clone ${
-                                isActiveSentence
-                                  ? isPaused
-                                    ? 'bg-rose-100/90 text-rose-950 px-1 py-0.5'
-                                    : 'bg-blue-100/95 text-blue-950 px-1 py-0.5'
-                                  : ''
-                              }`}
+                            <div
+                              key={pLine.id}
+                              ref={isCurrentActiveLine ? activeSentenceRef : undefined}
+                              className="flex items-baseline gap-1.5 overflow-x-auto"
                             >
-                              {sent.words.map((token, wIdx) => {
-                                const off = meta.wordOffsets[wIdx];
-                                const isSpokenWord =
-                                  isActiveSentence &&
-                                  activeWordCharIndex !== null &&
-                                  off.start !== -1 &&
-                                  activeWordCharIndex >= off.start &&
-                                  activeWordCharIndex < off.end;
+                              <span className="w-[20px] shrink-0 font-mono text-[10px] font-semibold text-slate-400 tabular-nums select-none">
+                                {displayLineNo}
+                              </span>
+                              <div className="inline-flex items-baseline gap-[0.22em] whitespace-nowrap text-[length:var(--pg-en-size,13px)] leading-[1.65] text-slate-900">
+                                {pLine.tokens.map((span, wIdx) => {
+                                  const { token, sentenceIndex, charStart, charEnd } = span;
+                                  const isActiveSentence =
+                                    activeSentenceRange?.blockIndex === pIdx &&
+                                    activeSentenceRange?.sentenceIndex === sentenceIndex;
 
-                                // Show colored dot exactly at the start/paused word (never drop if offset lands on whitespace)
-                                const prevEnd =
-                                  wIdx === 0
-                                    ? meta.sentStart
-                                    : meta.wordOffsets[wIdx - 1].end !== -1
-                                      ? meta.wordOffsets[wIdx - 1].end
-                                      : meta.sentStart;
-                                const isLastWord = wIdx === sent.words.length - 1;
-                                const showDotHere =
-                                  isMarkerInSentence &&
-                                  startMarker &&
-                                  ((off.start !== -1 &&
-                                    startMarker.charOffset >= prevEnd &&
-                                    startMarker.charOffset < off.end) ||
-                                    (wIdx === 0 && startMarker.charOffset <= meta.sentStart) ||
-                                    (isLastWord && off.end !== -1 && startMarker.charOffset >= off.end));
+                                  const isSpokenWord =
+                                    isActiveSentence &&
+                                    activeWordCharIndex !== null &&
+                                    activeWordCharIndex >= charStart &&
+                                    activeWordCharIndex < charEnd;
 
-                                const isWordSelected =
-                                  selectedWord?.clean && selectedWord.clean === token.clean;
-                                const isWordTicked =
-                                  token.clean && tickedSet.has(token.clean.toLowerCase());
+                                  const isMarkerInSentence =
+                                    startMarker?.blockIndex === pIdx &&
+                                    startMarker?.sentenceIndex === sentenceIndex;
+                                  const prevEnd =
+                                    wIdx === 0 ? charStart : pLine.tokens[wIdx - 1].charEnd;
+                                  const showDotHere =
+                                    isMarkerInSentence &&
+                                    startMarker &&
+                                    ((startMarker.charOffset >= prevEnd &&
+                                      startMarker.charOffset < charEnd) ||
+                                      (lIdx === 0 &&
+                                        wIdx === 0 &&
+                                        startMarker.charOffset <= charStart));
 
-                                return (
-                                  <React.Fragment key={`${sent.id}-w-${wIdx}`}>
-                                    {showDotHere && (
-                                      <span
-                                        title={
-                                          isPaused
-                                            ? 'यहाँ रोका गया है — यहीं से आगे सुनें'
-                                            : 'यहाँ से पढ़ना शुरू किया है'
-                                        }
-                                        className={`inline-block align-middle mr-1 h-2.5 w-2.5 rounded-full ring-2 ${
-                                          isPaused
-                                            ? 'bg-rose-600 ring-rose-300'
-                                            : 'bg-emerald-600 ring-emerald-300'
-                                        }`}
-                                      />
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleWordClick(token, {
-                                          blockIndex: pIdx,
-                                          sentenceIndex: sIdx,
-                                          charOffset: Math.max(0, off.start),
-                                        })
-                                      }
-                                      className={`inline rounded px-0.5 font-medium transition-colors ${
-                                        isWordSelected
-                                          ? 'bg-blue-700 text-white'
-                                          : isSpokenWord
-                                            ? 'bg-amber-300 text-slate-950 font-semibold'
-                                            : isWordTicked
-                                              ? 'bg-amber-100 text-amber-950 underline decoration-amber-600 decoration-2'
-                                              : 'hover:bg-blue-200/60'
+                                  const isWordSelected =
+                                    selectedWord?.clean && selectedWord.clean === token.clean;
+                                  const isWordTicked =
+                                    token.clean && tickedSet.has(token.clean.toLowerCase());
+
+                                  return (
+                                    <span
+                                      key={`${pLine.id}-w-${wIdx}`}
+                                      className={`inline-flex items-baseline whitespace-nowrap rounded-sm ${
+                                        isActiveSentence
+                                          ? isPaused
+                                            ? 'bg-rose-100/90 text-rose-950'
+                                            : 'bg-blue-100/95 text-blue-950'
+                                          : ''
                                       }`}
                                     >
-                                      {isWordTicked && (
-                                        <span className="mr-0.5 text-[10px] font-bold text-amber-700">
-                                          ✓
-                                        </span>
+                                      {showDotHere && (
+                                        <span
+                                          title={
+                                            isPaused
+                                              ? 'यहाँ रोका गया है — यहीं से आगे सुनें'
+                                              : 'यहाँ से पढ़ना शुरू किया है'
+                                          }
+                                          className={`inline-block self-center mr-1 h-2 w-2 rounded-full ring-2 ${
+                                            isPaused
+                                              ? 'bg-rose-600 ring-rose-300'
+                                              : 'bg-emerald-600 ring-emerald-300'
+                                          }`}
+                                        />
                                       )}
-                                      {token.raw}
-                                    </button>{' '}
-                                  </React.Fragment>
-                                );
-                              })}
-                            </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          handleWordClick(token, {
+                                            blockIndex: pIdx,
+                                            sentenceIndex,
+                                            charOffset: Math.max(0, charStart),
+                                          })
+                                        }
+                                        className={`inline rounded px-[2px] font-semibold whitespace-nowrap transition-colors ${
+                                          isWordSelected
+                                            ? 'bg-blue-700 text-white'
+                                            : isSpokenWord
+                                              ? 'bg-amber-300 text-slate-950'
+                                              : isWordTicked
+                                                ? 'bg-amber-100 text-amber-950 underline decoration-amber-600 decoration-2'
+                                                : 'hover:bg-blue-200/60'
+                                        }`}
+                                      >
+                                        {isWordTicked && (
+                                          <span className="mr-0.5 text-[9px] font-bold text-amber-700">
+                                            ✓
+                                          </span>
+                                        )}
+                                        {token.raw}
+                                      </button>
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           );
                         })}
-                      </p>
+                      </div>
                     );
                   })}
                 </div>
@@ -1084,45 +1270,86 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {(activePane === 'all' || activePane === 'pron') && (
               <div className={activePane === 'all' ? 'border-t border-slate-100 pt-3' : ''}>
                 <h2 className="text-[11px] font-semibold text-blue-700">
-                  2. कैसे पढ़ते हैं (हिंदी उच्चारण)
+                  2. कैसे पढ़ते हैं — फ़ोटो जैसी लाइनें (हिंदी उच्चारण)
                 </h2>
-                <div className="mt-1.5 space-y-2">
-                  {paragraphs.map((para, pIdx) => (
-                    <p
-                      key={`${para.id}-pron`}
-                      className="text-[15px] font-medium leading-[1.85] text-blue-950"
-                    >
-                      {para.sentences.map((sent, sIdx) => {
-                        const isActiveSentence =
-                          activeSentenceRange?.blockIndex === pIdx &&
-                          activeSentenceRange?.sentenceIndex === sIdx;
-                        const isMarkerHere =
-                          startMarker?.blockIndex === pIdx && startMarker?.sentenceIndex === sIdx;
+                <div className="mt-2 space-y-3">
+                  {paragraphs.map((para, pIdx) => {
+                    const baseLineNum = paragraphLineOffsets[pIdx] || 0;
+                    return (
+                      <div key={`${para.id}-pron`} className="space-y-1">
+                        {para.photoLines.map((pLine, lIdx) => {
+                          const displayLineNo = String(baseLineNum + lIdx + 1).padStart(2, '0');
+                          const isCurrentActivePronLine =
+                            activePhotoLineIdx?.pIdx === pIdx && activePhotoLineIdx?.lIdx === lIdx;
+                          return (
+                            <div
+                              key={`${pLine.id}-pron`}
+                              ref={isCurrentActivePronLine ? activePronRef : undefined}
+                              className="flex items-baseline gap-1.5 overflow-x-auto"
+                            >
+                              <span className="w-[20px] shrink-0 font-mono text-[10px] font-semibold text-blue-400 tabular-nums select-none">
+                                {displayLineNo}
+                              </span>
+                              <div className="inline-flex items-baseline gap-[0.24em] whitespace-nowrap text-[length:var(--pg-pron-size,13px)] font-medium leading-[1.65] text-blue-950">
+                                {pLine.tokens.map((span, wIdx) => {
+                                  const { token, sentenceIndex, charStart, charEnd } = span;
+                                  const pMatch = token.raw.match(/([.,!?;:]+)$/);
+                                  const p = pMatch ? (pMatch[1] === '.' ? '।' : pMatch[1]) : '';
+                                  const pronText = token.pron ? `${token.pron}${p}` : token.raw;
 
-                        return (
-                          <span
-                            key={`${sent.id}-pron`}
-                            className={`rounded-md transition-colors box-decoration-clone ${
-                              isActiveSentence
-                                ? isPaused
-                                  ? 'bg-rose-100/80 text-rose-950 px-1 py-0.5'
-                                  : 'bg-blue-100/90 text-blue-950 px-1 py-0.5'
-                                : ''
-                            }`}
-                          >
-                            {isMarkerHere && (
-                              <span
-                                className={`inline-block align-middle mr-1 h-2 w-2 rounded-full ${
-                                  isPaused ? 'bg-rose-600' : 'bg-emerald-600'
-                                }`}
-                              />
-                            )}
-                            {sent.pronunciation}{' '}
-                          </span>
-                        );
-                      })}
-                    </p>
-                  ))}
+                                  const isActiveSentence =
+                                    activeSentenceRange?.blockIndex === pIdx &&
+                                    activeSentenceRange?.sentenceIndex === sentenceIndex;
+                                  const isSpokenWord =
+                                    isActiveSentence &&
+                                    activeWordCharIndex !== null &&
+                                    activeWordCharIndex >= charStart &&
+                                    activeWordCharIndex < charEnd;
+                                  const isMarkerInSentence =
+                                    startMarker?.blockIndex === pIdx &&
+                                    startMarker?.sentenceIndex === sentenceIndex;
+                                  const prevEnd =
+                                    wIdx === 0 ? charStart : pLine.tokens[wIdx - 1].charEnd;
+                                  const showDotHere =
+                                    isMarkerInSentence &&
+                                    startMarker &&
+                                    ((startMarker.charOffset >= prevEnd &&
+                                      startMarker.charOffset < charEnd) ||
+                                      (lIdx === 0 &&
+                                        wIdx === 0 &&
+                                        startMarker.charOffset <= charStart));
+
+                                  return (
+                                    <span
+                                      key={`${pLine.id}-pw-${wIdx}`}
+                                      className={`inline-flex items-baseline whitespace-nowrap rounded-sm px-[1px] ${
+                                        isSpokenWord
+                                          ? 'bg-amber-300 text-slate-950 font-semibold'
+                                          : isActiveSentence
+                                            ? isPaused
+                                              ? 'bg-rose-100/80 text-rose-950'
+                                              : 'bg-blue-100/90 text-blue-950'
+                                            : ''
+                                      }`}
+                                    >
+                                      {showDotHere && (
+                                        <span
+                                          className={`inline-block self-center mr-1 h-2 w-2 rounded-full ${
+                                            isPaused ? 'bg-rose-600' : 'bg-emerald-600'
+                                          }`}
+                                        />
+                                      )}
+                                      {pronText}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1132,7 +1359,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <h2 className="text-[11px] font-semibold text-emerald-700 truncate">
-                      3. हिंदी अनुवाद (क्या लिखा है)
+                      3. हिंदी अनुवाद (पूरे वाक्य का अर्थ)
                     </h2>
                     {preferOnline && (
                       <span className="text-[10px] font-semibold text-blue-700 whitespace-nowrap">
@@ -1173,6 +1400,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         return (
                           <span
                             key={`${sent.id}-hi`}
+                            ref={isActiveSentence ? activeHindiRef : undefined}
                             className={`rounded-md transition-colors box-decoration-clone ${
                               isActiveSentence
                                 ? isPaused
@@ -1201,7 +1429,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         </>
       )}
 
-      {/* Optional Compact Line-by-Line Mode */}
+      {/* Optional Compact Line-by-Line Mode (1:1 Physical Photo Lines) */}
       {showLineMode && (
         <section className="space-y-2">
           {lines.map((line, index) => {
@@ -1210,6 +1438,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             return (
               <article
                 key={line.id}
+                ref={isActive ? activeLineCardRef : undefined}
                 className={`rounded-xl border bg-white p-3 transition-colors ${
                   isActive
                     ? isPaused
@@ -1220,31 +1449,35 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="space-y-1 flex-1 min-w-0">
-                    <div className="flex flex-wrap items-baseline gap-x-1 text-sm font-semibold text-slate-900">
+                    <div className="flex items-baseline gap-1 overflow-x-auto">
                       {isMarkerHere && (
                         <span
-                          className={`inline-block align-middle mr-1 h-2.5 w-2.5 rounded-full ${
+                          className={`inline-block self-center mr-0.5 h-2 w-2 rounded-full shrink-0 ${
                             isPaused ? 'bg-rose-600' : 'bg-emerald-600'
                           }`}
                         />
                       )}
-                      <span className="mr-1 font-mono text-[11px] text-slate-400 tabular-nums">
+                      <span className="mr-0.5 font-mono text-[10px] font-semibold text-slate-400 tabular-nums shrink-0">
                         {String(index + 1).padStart(2, '0')}
                       </span>
-                      {line.words.map((token, wIdx) => (
-                        <button
-                          key={`${line.id}-lw-${wIdx}`}
-                          type="button"
-                          onClick={() =>
-                            handleWordClick(token, { blockIndex: index, charOffset: 0 })
-                          }
-                          className="rounded px-0.5 hover:bg-blue-100"
-                        >
-                          {token.raw}
-                        </button>
-                      ))}
+                      <div className="inline-flex items-baseline gap-[0.22em] whitespace-nowrap font-semibold text-[length:var(--pg-line-en-size,13px)] text-slate-900">
+                        {line.words.map((token, wIdx) => (
+                          <button
+                            key={`${line.id}-lw-${wIdx}`}
+                            type="button"
+                            onClick={() =>
+                              handleWordClick(token, { blockIndex: index, charOffset: 0 })
+                            }
+                            className="rounded px-[2px] whitespace-nowrap hover:bg-blue-100"
+                          >
+                            {token.raw}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <p className="text-xs font-medium text-blue-900">{line.pronunciation}</p>
+                    <p className="overflow-x-auto whitespace-nowrap text-[length:var(--pg-line-pron-size,12px)] font-medium text-blue-900">
+                      {line.pronunciation}
+                    </p>
                     <p className="text-xs font-semibold text-emerald-900">{line.hindi}</p>
                   </div>
                   {speechSupported && (
@@ -1283,6 +1516,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           })}
         </section>
       )}
+
+      {/* Extra scroll space so even bottom lines can center cleanly in the display above the pause bar */}
+      <div className="h-[34vh] shrink-0 pointer-events-none" aria-hidden="true" />
 
       {/* Floating Bottom Quick Stop/Resume Bar inside Reader so you can pause immediately without scrolling */}
       {speechSupported && (isSpeakingAll || isPaused) && (

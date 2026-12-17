@@ -37,6 +37,7 @@ export default function App() {
 
   const [currentTitle, setCurrentTitle] = useState<string>(SAMPLE_CHAPTERS[0].titleHi);
   const [currentText, setCurrentText] = useState<string>(SAMPLE_CHAPTERS[0].text);
+  const [currentSourceImage, setCurrentSourceImage] = useState<string | null>(null);
 
   const isOnline = useOnlineStatus();
   const effectiveOnline =
@@ -58,6 +59,7 @@ export default function App() {
   ) => {
     setCurrentTitle(title);
     setCurrentText(rawText);
+    setCurrentSourceImage(source === 'camera' || source === 'upload' ? selectedImage : null);
     if (source === 'camera' || source === 'upload') {
       saveChapter({ title, rawText, source });
     }
@@ -67,6 +69,7 @@ export default function App() {
   const handleOpenSavedChapter = (chap: SavedChapter) => {
     setCurrentTitle(chap.title);
     setCurrentText(chap.rawText);
+    setCurrentSourceImage(null);
     setActiveTab('read');
   };
 
@@ -170,6 +173,7 @@ export default function App() {
             <ChapterReader
               title={currentTitle}
               rawText={currentText}
+              sourceImage={currentSourceImage}
               preferOnline={effectiveOnline}
               onUpdateText={(t, txt) => {
                 setCurrentTitle(t);

@@ -389,8 +389,6 @@ export function cleanOCRText(rawText: string): string {
     .replace(/[‘’`]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[—–]/g, '-')
-    // Join hyphenated line wraps from narrow book columns (e.g. "beau-\ntiful" -> "beautiful")
-    .replace(/([A-Za-z])-\s*\n\s*([A-Za-z])/g, '$1$2')
     // Replace pipe / broken L-I artifacts and stray OCR symbols
     .replace(/[|]/g, 'I')
     .replace(/[_~^*•©®™<>\\]+/g, ' ')
@@ -407,7 +405,7 @@ export function cleanOCRText(rawText: string): string {
     return token.replace(/0/g, 'o').replace(/1/g, 'l').replace(/5/g, 's');
   });
 
-  // Merge spaced-out OCR letters like "t h e" or "w a t e r" and filter stray margin junk lines
+  // Merge spaced-out OCR letters like "t h e" or "w a t e r" while strictly keeping every photo line break
   const lines = text.split('\n').map((line) => {
     const merged = line
       .replace(/\b([A-Za-z](?:[ \t]+[A-Za-z])+)\b/g, (match) => {
@@ -422,7 +420,8 @@ export function cleanOCRText(rawText: string): string {
 
     if (!merged) return '';
     if (!/[A-Za-z0-9]/.test(merged)) return '';
-    if (merged.length <= 2 && !/^(I|a|A|\d+\.?)$/i.test(merged)) return '';
+    // Drop isolated 1-2 char non-word noise, but keep real short words ("He", "Go", "No", "Oh", "I", "a", numbers)
+    if (merged.length <= 2 && !/^(?:[A-Za-z]{2}|I|a|A|\d+\.?)$/.test(merged)) return '';
     return merged;
   });
 
@@ -433,29 +432,10 @@ export function splitIntoReadableLines(rawText: string): string[] {
   const cleaned = cleanOCRText(rawText);
   if (!cleaned) return [];
 
-  const paragraphs = cleaned.split(/\n\n+/);
-  const lines: string[] = [];
-
-  for (const para of paragraphs) {
-    const joined = para
-      .split(/\n/)
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .join(' ')
-      .replace(/\s+/g, ' ');
-
-    const sentences = joined.match(/[^.!?]+[.!?]+|[^.!?]+$/g);
-    if (sentences) {
-      for (const s of sentences) {
-        const trimmed = s.trim();
-        if (trimmed.length >= 2) {
-          lines.push(trimmed);
-        }
-      }
-    }
-  }
-
-  return lines;
+  return cleaned
+    .split(/\n+/)
+    .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+    .filter((l) => l.length >= 1);
 }
 
 export function splitIntoParagraphs(rawText: string): string[] {
@@ -467,17 +447,15 @@ export function splitIntoParagraphs(rawText: string): string[] {
     .map((block) =>
       block
         .split(/\n/)
-        .map((l) => l.trim())
+        .map((l) => l.replace(/[ \t]+/g, ' ').trim())
         .filter(Boolean)
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim()
+        .join('\n')
     )
-    .filter((p) => p.length >= 2);
+    .filter((p) => p.length >= 1);
 
   if (paragraphs.length > 0) {
     return paragraphs;
   }
 
-  return [cleaned.replace(/\s+/g, ' ').trim()];
+  return [cleaned];
 }

@@ -1224,6 +1224,20 @@ export function translateLineToHindi(englishLine: string, index = 0): Translated
   };
 }
 
+export interface PhotoLineTokenSpan {
+  token: WordToken;
+  sentenceIndex: number;
+  charStart: number;
+  charEnd: number;
+}
+
+export interface PhotoLine {
+  id: string;
+  english: string;
+  pronunciation: string;
+  tokens: PhotoLineTokenSpan[];
+}
+
 export interface TranslatedParagraph {
   id: string;
   english: string;
@@ -1231,10 +1245,17 @@ export interface TranslatedParagraph {
   hindi: string;
   words: WordToken[];
   sentences: TranslatedLine[];
+  photoLines: PhotoLine[];
 }
 
 export function translateParagraphToHindi(paragraphText: string, index = 0): TranslatedParagraph {
-  const cleaned = paragraphText.replace(/\s+/g, ' ').trim();
+  const rawPhysicalLines = paragraphText
+    .split(/\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const physicalLines = rawPhysicalLines.length > 0 ? rawPhysicalLines : [''];
+  const cleaned = physicalLines.join(' ').replace(/\s+/g, ' ').trim();
   const rawSentences = cleaned.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [cleaned];
 
   const translatedSentences = rawSentences
@@ -1242,12 +1263,83 @@ export function translateParagraphToHindi(paragraphText: string, index = 0): Tra
     .filter(Boolean)
     .map((s, sIdx) => translateLineToHindi(s, sIdx));
 
+  const paraEnglish = translatedSentences.map((s) => s.english).join(' ');
+
+  const sentenceBounds: Array<{ start: number; end: number }> = [];
+  let sCursor = 0;
+  for (const s of translatedSentences) {
+    const idx = paraEnglish.indexOf(s.english, sCursor);
+    const start = idx !== -1 ? idx : sCursor;
+    const end = start + s.english.length;
+    sentenceBounds.push({ start, end });
+    sCursor = end;
+  }
+
+  let wCursor = 0;
+  const photoLines: PhotoLine[] = physicalLines.map((lineStr, lIdx) => {
+    const rawWords = lineStr.split(/\s+/).filter(Boolean);
+    const tokens: PhotoLineTokenSpan[] = rawWords.map((raw) => {
+      const r = resolveWord(raw);
+      const token: WordToken = {
+        raw,
+        clean: r.clean,
+        pron: r.pron,
+        hindi: r.hindi || r.pron,
+        foundInDict: Boolean(r.entry),
+      };
+
+      let foundAt = paraEnglish.indexOf(raw, wCursor);
+      let matchLen = raw.length;
+      if (foundAt === -1) {
+        const head = raw.split(/[.!?]+/)[0];
+        if (head) {
+          foundAt = paraEnglish.indexOf(head, wCursor);
+          matchLen = head.length;
+        }
+      }
+      const charStart = foundAt !== -1 ? foundAt : wCursor;
+      const charEnd = charStart + matchLen;
+      if (foundAt !== -1) {
+        wCursor = charEnd;
+      }
+
+      let sentenceIndex = 0;
+      for (let b = 0; b < sentenceBounds.length; b++) {
+        if (charStart >= sentenceBounds[b].start && charStart <= sentenceBounds[b].end) {
+          sentenceIndex = b;
+          break;
+        }
+        if (charStart > sentenceBounds[b].end) {
+          sentenceIndex = Math.min(sentenceBounds.length - 1, b + 1);
+        }
+      }
+
+      return { token, sentenceIndex, charStart, charEnd };
+    });
+
+    const linePron = tokens
+      .map(({ token }) => {
+        const pMatch = token.raw.match(/([.,!?;:]+)$/);
+        const p = pMatch ? (pMatch[1] === '.' ? '।' : pMatch[1]) : '';
+        return token.pron ? `${token.pron}${p}` : token.raw;
+      })
+      .join(' ');
+
+    return {
+      id: `para-${index}-line-${lIdx}`,
+      english: lineStr,
+      pronunciation: linePron,
+      tokens,
+    };
+  });
+
   return {
     id: `para-${index}-${cleaned.slice(0, 16)}`,
-    english: translatedSentences.map((s) => s.english).join(' '),
+    english: paraEnglish,
     pronunciation: translatedSentences.map((s) => s.pronunciation).join(' '),
     hindi: translatedSentences.map((s) => s.hindi).join(' '),
     words: translatedSentences.flatMap((s) => s.words),
     sentences: translatedSentences,
+    photoLines,
   };
 }
