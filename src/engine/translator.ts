@@ -1,4 +1,5 @@
 import { IRREGULAR_FORMS, LEXICON, LexiconEntry, PHRASE_MAP, PhraseEntry } from './lexicon';
+import { getCachedOnlineWordHindi } from './onlineTranslate';
 import { wordToDevanagari } from './phonetics';
 
 export interface WordToken {
@@ -24,6 +25,7 @@ interface ResolvedWord {
   tense: 'base' | 'past' | 'pp' | 'ing' | 's' | 'pl' | 'comp';
   hindi: string;
   pron: string;
+  foundInDict?: boolean;
   isPhrase?: boolean;
   phraseHi?: string;
   phraseRole?: PhraseEntry['role'];
@@ -171,18 +173,51 @@ function applyNounModifiersAgreement(tokens: string[]): string[] {
   return out;
 }
 
-function resolveWord(rawToken: string): ResolvedWord {
-  const clean = rawToken.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, '');
-  const pron = wordToDevanagari(rawToken);
+const CONTRACTION_HINDI_MAP: Record<string, string> = {
+  "don't": 'नहीं करना',
+  "doesn't": 'नहीं करता',
+  "didn't": 'नहीं किया',
+  "can't": 'नहीं सकना',
+  cannot: 'नहीं सकना',
+  "couldn't": 'नहीं सका',
+  "won't": 'नहीं करेगा',
+  "wouldn't": 'नहीं करता',
+  "shouldn't": 'नहीं चाहिए',
+  "isn't": 'नहीं है',
+  "aren't": 'नहीं हैं',
+  "wasn't": 'नहीं था',
+  "weren't": 'नहीं थे',
+  "haven't": 'नहीं है',
+  "hasn't": 'नहीं है',
+  "hadn't": 'नहीं था',
+  "i'm": 'मैं हूँ',
+  "it's": 'यह है',
+  "that's": 'वह है',
+  "there's": 'वहाँ है',
+  "he's": 'वह है',
+  "she's": 'वह है',
+  "we're": 'हम हैं',
+  "they're": 'वे हैं',
+  "you're": 'तुम हो',
+  "i'll": 'मैं करूँगा',
+  "we'll": 'हम करेंगे',
+  "they'll": 'वे करेंगे',
+  "he'll": 'वह करेगा',
+  "she'll": 'वह करेगी',
+  "you'll": 'तुम करोगे',
+  "it'll": 'यह होगा',
+  "i've": 'मैंने / मेरे पास',
+  "we've": 'हमने / हमारे पास',
+  "they've": 'उन्होंने / उनके पास',
+  "you've": 'तुमने',
+  "let's": 'चलो',
+  "what's": 'क्या है',
+  "who's": 'कौन है',
+  "where's": 'कहाँ है',
+  "o'clock": 'बजे',
+};
 
-  if (!clean) {
-    return { clean: '', base: '', tense: 'base', hindi: '', pron };
-  }
-
-  if (/^\d+$/.test(clean)) {
-    return { clean, base: clean, tense: 'base', hindi: clean, pron };
-  }
-
+function resolveCoreAndSuffix(clean: string, pron: string): ResolvedWord | null {
   if (LEXICON[clean]) {
     return {
       clean,
@@ -191,6 +226,7 @@ function resolveWord(rawToken: string): ResolvedWord {
       tense: 'base',
       hindi: LEXICON[clean].hi,
       pron: LEXICON[clean].pron,
+      foundInDict: true,
     };
   }
 
@@ -206,6 +242,7 @@ function resolveWord(rawToken: string): ResolvedWord {
       tense: irr.tense,
       hindi: hi,
       pron,
+      foundInDict: true,
     };
   }
 
@@ -219,6 +256,23 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: LEXICON[stem].pos === 'v' ? 's' : 'pl',
         hindi: LEXICON[stem].hi,
         pron,
+        foundInDict: true,
+      };
+    }
+  }
+  if (clean.endsWith('ves') && clean.length > 4) {
+    const stemF = clean.slice(0, -3) + 'f';
+    const stemFe = clean.slice(0, -3) + 'fe';
+    const match = [stemF, stemFe].find((s) => LEXICON[s]);
+    if (match) {
+      return {
+        clean,
+        base: match,
+        entry: LEXICON[match],
+        tense: 'pl',
+        hindi: LEXICON[match].hi,
+        pron,
+        foundInDict: true,
       };
     }
   }
@@ -232,6 +286,7 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: LEXICON[stem].pos === 'v' ? 's' : 'pl',
         hindi: LEXICON[stem].hi,
         pron,
+        foundInDict: true,
       };
     }
   }
@@ -245,6 +300,7 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: LEXICON[stem].pos === 'v' ? 's' : 'pl',
         hindi: LEXICON[stem].hi,
         pron,
+        foundInDict: true,
       };
     }
   }
@@ -258,6 +314,7 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: 'past',
         hindi: LEXICON[stem].pastHi || LEXICON[stem].hi,
         pron,
+        foundInDict: true,
       };
     }
   }
@@ -274,6 +331,21 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: 'past',
         hindi: LEXICON[match].pastHi || LEXICON[match].hi,
         pron,
+        foundInDict: true,
+      };
+    }
+  }
+  if (clean.endsWith('ying') && clean.length > 4) {
+    const stem = clean.slice(0, -4) + 'ie';
+    if (LEXICON[stem]) {
+      return {
+        clean,
+        base: stem,
+        entry: LEXICON[stem],
+        tense: 'ing',
+        hindi: LEXICON[stem].hi,
+        pron,
+        foundInDict: true,
       };
     }
   }
@@ -290,6 +362,7 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: 'ing',
         hindi: LEXICON[match].hi,
         pron,
+        foundInDict: true,
       };
     }
   }
@@ -307,6 +380,39 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: 'comp',
         hindi: `अधिक ${LEXICON[match].hi}`,
         pron,
+        foundInDict: true,
+      };
+    }
+    if (match && LEXICON[match].pos === 'v') {
+      const vHi = LEXICON[match].hi;
+      const agentHi = vHi.endsWith('ना') ? `${vHi.slice(0, -1)}े वाला` : `${vHi} करने वाला`;
+      return {
+        clean,
+        base: match,
+        entry: { hi: agentHi, pron, pos: 'n' },
+        tense: 'base',
+        hindi: agentHi,
+        pron,
+        foundInDict: true,
+      };
+    }
+  }
+  if (clean.endsWith('or') && clean.length > 4) {
+    const s1 = clean.slice(0, -2);
+    const s2 = clean.slice(0, -1);
+    const s3 = s1 + 'e';
+    const match = [s1, s2, s3].find((s) => s && LEXICON[s]);
+    if (match && LEXICON[match].pos === 'v') {
+      const vHi = LEXICON[match].hi;
+      const agentHi = vHi.endsWith('ना') ? `${vHi.slice(0, -1)}े वाला` : `${vHi} करने वाला`;
+      return {
+        clean,
+        base: match,
+        entry: { hi: agentHi, pron, pos: 'n' },
+        tense: 'base',
+        hindi: agentHi,
+        pron,
+        foundInDict: true,
       };
     }
   }
@@ -324,13 +430,15 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: 'comp',
         hindi: `सबसे ${LEXICON[match].hi}`,
         pron,
+        foundInDict: true,
       };
     }
   }
   if (clean.endsWith('ly') && clean.length > 4) {
     const stem1 = clean.slice(0, -2);
     const stem2 = stem1.endsWith('i') ? stem1.slice(0, -1) + 'y' : '';
-    const match = [stem1, stem2].find((s) => s && LEXICON[s]);
+    const stem3 = clean.slice(0, -1) + 'e';
+    const match = [stem1, stem2, stem3].find((s) => s && LEXICON[s]);
     if (match) {
       return {
         clean,
@@ -339,6 +447,61 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: 'base',
         hindi: `${LEXICON[match].hi} तरीके से`,
         pron,
+        foundInDict: true,
+      };
+    }
+  }
+  if (clean.endsWith('ness') && clean.length > 6) {
+    const s1 = clean.slice(0, -4);
+    const s2 = s1.endsWith('i') ? s1.slice(0, -1) + 'y' : '';
+    const match = [s1, s2].find((s) => s && LEXICON[s]);
+    if (match) {
+      const nounHi = LEXICON[match].hi.endsWith('पन')
+        ? LEXICON[match].hi
+        : `${LEXICON[match].hi}पन`;
+      return {
+        clean,
+        base: match,
+        entry: { hi: nounHi, pron, pos: 'n' },
+        tense: 'base',
+        hindi: nounHi,
+        pron,
+        foundInDict: true,
+      };
+    }
+  }
+  if (clean.endsWith('ment') && clean.length > 6) {
+    const s1 = clean.slice(0, -4);
+    const s2 = s1 + 'e';
+    const match = [s1, s2].find((s) => s && LEXICON[s]);
+    if (match) {
+      const nounHi = LEXICON[match].hi;
+      return {
+        clean,
+        base: match,
+        entry: { hi: nounHi, pron, pos: 'n' },
+        tense: 'base',
+        hindi: nounHi,
+        pron,
+        foundInDict: true,
+      };
+    }
+  }
+  if ((clean.endsWith('able') || clean.endsWith('ible')) && clean.length > 6) {
+    const s1 = clean.slice(0, -4);
+    const s2 = s1 + 'e';
+    const s3 = s1.endsWith('i') ? s1.slice(0, -1) + 'y' : '';
+    const match = [s1, s2, s3].find((s) => s && LEXICON[s]);
+    if (match) {
+      const adjHi = `${LEXICON[match].hi} योग्य`;
+      return {
+        clean,
+        base: match,
+        entry: { hi: adjHi, pron, pos: 'adj' },
+        tense: 'base',
+        hindi: adjHi,
+        pron,
+        foundInDict: true,
       };
     }
   }
@@ -352,6 +515,7 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: 'base',
         hindi: `${LEXICON[stem].hi} से भरा`,
         pron,
+        foundInDict: true,
       };
     }
   }
@@ -365,8 +529,144 @@ function resolveWord(rawToken: string): ResolvedWord {
         tense: 'base',
         hindi: `बिना ${LEXICON[stem].hi} का`,
         pron,
+        foundInDict: true,
       };
     }
+  }
+  if (clean.endsWith('y') && !clean.endsWith('ly') && clean.length > 4) {
+    const s1 = clean.slice(0, -1);
+    const s2 = s1 + 'e';
+    const s3 = s1.length > 2 && s1[s1.length - 1] === s1[s1.length - 2] ? s1.slice(0, -1) : '';
+    const match = [s1, s2, s3].find((s) => s && LEXICON[s]);
+    if (match && LEXICON[match].pos === 'n') {
+      const adjHi = `${LEXICON[match].hi}दार`;
+      return {
+        clean,
+        base: match,
+        entry: { hi: adjHi, pron, pos: 'adj' },
+        tense: 'base',
+        hindi: adjHi,
+        pron,
+        foundInDict: true,
+      };
+    }
+  }
+
+  return null;
+}
+
+function resolveWord(rawToken: string): ResolvedWord {
+  const lowerRaw = rawToken.toLowerCase().replace(/[’‘]/g, "'");
+  const clean = lowerRaw.replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+  const pron = wordToDevanagari(rawToken);
+
+  if (!clean) {
+    return { clean: '', base: '', tense: 'base', hindi: '', pron, foundInDict: false };
+  }
+
+  if (/^\d+$/.test(clean)) {
+    return { clean, base: clean, tense: 'base', hindi: clean, pron, foundInDict: true };
+  }
+
+  if (CONTRACTION_HINDI_MAP[clean]) {
+    return {
+      clean,
+      base: clean,
+      tense: 'base',
+      hindi: CONTRACTION_HINDI_MAP[clean],
+      pron,
+      foundInDict: true,
+    };
+  }
+
+  const direct = resolveCoreAndSuffix(clean, pron);
+  if (direct) return direct;
+
+  // Possessive forms ("crow's" -> "कौए का")
+  if (clean.endsWith("'s") && clean.length > 3) {
+    const rootWord = clean.slice(0, -2);
+    const rootRes = resolveCoreAndSuffix(rootWord, wordToDevanagari(rootWord));
+    if (rootRes) {
+      return {
+        clean,
+        base: rootRes.base,
+        entry: rootRes.entry,
+        tense: 'base',
+        hindi: `${rootRes.hindi} का`,
+        pron,
+        foundInDict: true,
+      };
+    }
+  }
+
+  // Hyphenated compound words ("well-known", "step-by-step")
+  if (clean.includes('-')) {
+    const spacePhrase = clean.replace(/-/g, ' ');
+    if (PHRASE_MAP[spacePhrase]) {
+      return {
+        clean,
+        base: clean,
+        tense: 'base',
+        hindi: PHRASE_MAP[spacePhrase].hi,
+        pron,
+        foundInDict: true,
+      };
+    }
+    const parts = clean.split('-').filter(Boolean);
+    if (parts.length >= 2) {
+      const resolvedParts = parts.map((p) => resolveWord(p));
+      if (resolvedParts.every((p) => p.foundInDict)) {
+        return {
+          clean,
+          base: clean,
+          tense: 'base',
+          hindi: resolvedParts.map((p) => p.hindi).join(' '),
+          pron,
+          foundInDict: true,
+        };
+      }
+    }
+  }
+
+  // Common English prefixes ("un-", "dis-", "re-", "mis-", "im-", "in-")
+  const prefixRules: Array<{ prefix: string; renderHi: (hi: string) => string }> = [
+    { prefix: 'un', renderHi: (hi) => `${hi} नहीं` },
+    { prefix: 'dis', renderHi: (hi) => `${hi} नहीं` },
+    { prefix: 'im', renderHi: (hi) => `${hi} नहीं` },
+    { prefix: 'in', renderHi: (hi) => `${hi} नहीं` },
+    { prefix: 're', renderHi: (hi) => `फिर से ${hi}` },
+    { prefix: 'mis', renderHi: (hi) => `गलत ${hi}` },
+  ];
+  for (const rule of prefixRules) {
+    if (clean.startsWith(rule.prefix) && clean.length > rule.prefix.length + 3) {
+      const rest = clean.slice(rule.prefix.length);
+      const restRes = resolveCoreAndSuffix(rest, wordToDevanagari(rest));
+      if (restRes) {
+        const hi = rule.renderHi(restRes.hindi);
+        return {
+          clean,
+          base: restRes.base,
+          entry: restRes.entry ? { ...restRes.entry, hi } : undefined,
+          tense: restRes.tense,
+          hindi: hi,
+          pron,
+          foundInDict: true,
+        };
+      }
+    }
+  }
+
+  // Online-learned persistent word cache (when previously looked up online)
+  const cachedOnlineHi = getCachedOnlineWordHindi(clean);
+  if (cachedOnlineHi) {
+    return {
+      clean,
+      base: clean,
+      tense: 'base',
+      hindi: cachedOnlineHi,
+      pron,
+      foundInDict: true,
+    };
   }
 
   return {
@@ -375,6 +675,18 @@ function resolveWord(rawToken: string): ResolvedWord {
     tense: 'base',
     hindi: pron || rawToken,
     pron,
+    foundInDict: false,
+  };
+}
+
+export function lookupSingleWord(rawWord: string): WordToken {
+  const r = resolveWord(rawWord);
+  return {
+    raw: rawWord.trim(),
+    clean: r.clean,
+    pron: r.pron,
+    hindi: r.hindi || r.pron,
+    foundInDict: Boolean(r.foundInDict || r.entry),
   };
 }
 
@@ -1205,7 +1517,7 @@ export function translateLineToHindi(englishLine: string, index = 0): Translated
         clean: r.clean,
         pron: r.pron,
         hindi: r.hindi || r.pron,
-        foundInDict: Boolean(r.entry),
+        foundInDict: Boolean(r.foundInDict || r.entry),
       };
     });
 
@@ -1285,7 +1597,7 @@ export function translateParagraphToHindi(paragraphText: string, index = 0): Tra
         clean: r.clean,
         pron: r.pron,
         hindi: r.hindi || r.pron,
-        foundInDict: Boolean(r.entry),
+        foundInDict: Boolean(r.foundInDict || r.entry),
       };
 
       let foundAt = paraEnglish.indexOf(raw, wCursor);

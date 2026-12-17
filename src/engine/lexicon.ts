@@ -1,3 +1,5 @@
+import { EXTRA_LEXICON_WORDS } from './lexiconExtra';
+
 export type PartOfSpeech =
   | 'n'
   | 'v'
@@ -225,6 +227,8 @@ export const IRREGULAR_FORMS: Record<string, { base: string; tense: 'past' | 'pp
 };
 
 export const LEXICON: Record<string, LexiconEntry> = {
+  ...EXTRA_LEXICON_WORDS,
+
   // Articles, Determiners, Pronouns
   a: { hi: 'एक', pron: 'अ', pos: 'det' },
   an: { hi: 'एक', pron: 'ऐन', pos: 'det' },

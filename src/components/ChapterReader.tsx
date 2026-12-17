@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
@@ -12,12 +12,17 @@ import {
   Play,
   RotateCcw,
   Save,
+  Search,
   Square,
   Volume2,
   X,
 } from 'lucide-react';
 import { splitIntoParagraphs, splitIntoReadableLines } from '../engine/ocr';
-import { translateSentencesOnline } from '../engine/onlineTranslate';
+import {
+  translateSentencesOnline,
+  translateWordOnline,
+  translateWordsOnline,
+} from '../engine/onlineTranslate';
 import {
   ONLINE_EN_IN_VOICE_ID,
   ONLINE_EN_US_VOICE_ID,
@@ -28,6 +33,7 @@ import {
   TranslatedLine,
   TranslatedParagraph,
   WordToken,
+  lookupSingleWord,
   translateLineToHindi,
   translateParagraphToHindi,
 } from '../engine/translator';
@@ -60,7 +66,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 }) => {
   const [activePane, setActivePane] = useState<ReaderPane>('all');
   const [onlineHindiMap, setOnlineHindiMap] = useState<Record<string, string>>({});
+  const [onlineWordMap, setOnlineWordMap] = useState<Record<string, string>>({});
   const [isEnhancingOnline, setIsEnhancingOnline] = useState(false);
+  const [isLookingUpWord, setIsLookingUpWord] = useState(false);
+  const [wordSearchQuery, setWordSearchQuery] = useState('');
   const [showLineMode, setShowLineMode] = useState(false);
   const [showSourcePhoto, setShowSourcePhoto] = useState(false);
   const [showWordsDrawer, setShowWordsDrawer] = useState(false);
@@ -180,28 +189,89 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     return () => controller.abort();
   }, [preferOnline, offlineParagraphs, offlineLines]);
 
+  useEffect(() => {
+    if (!preferOnline) return;
+    const missingSet = new Set<string>();
+    for (const p of offlineParagraphs) {
+      for (const w of p.words) {
+        if (w.clean && !w.foundInDict) missingSet.add(w.clean);
+      }
+      for (const pl of p.photoLines) {
+        for (const span of pl.tokens) {
+          if (span.token.clean && !span.token.foundInDict) {
+            missingSet.add(span.token.clean);
+          }
+        }
+      }
+    }
+    const missingWords = Array.from(missingSet);
+    if (missingWords.length === 0) return;
+
+    const controller = new AbortController();
+    translateWordsOnline(missingWords, controller.signal).then((map) => {
+      if (!controller.signal.aborted && Object.keys(map).length > 0) {
+        setOnlineWordMap((prev) => ({ ...prev, ...map }));
+      }
+    });
+    return () => controller.abort();
+  }, [preferOnline, offlineParagraphs]);
+
+  const enrichWordToken = useCallback(
+    (w: WordToken): WordToken => {
+      if (w.foundInDict || !w.clean) return w;
+      const onlineHi = onlineWordMap[w.clean];
+      if (onlineHi) {
+        return { ...w, hindi: onlineHi, foundInDict: true };
+      }
+      return w;
+    },
+    [onlineWordMap]
+  );
+
   const paragraphs: TranslatedParagraph[] = useMemo(() => {
     if (!preferOnline) return offlineParagraphs;
+    const hasWordUpdates = Object.keys(onlineWordMap).length > 0;
     return offlineParagraphs.map((para) => {
       const updatedSentences = para.sentences.map((s) => {
         const better = onlineHindiMap[s.english.trim()];
-        return better ? { ...s, hindi: better } : s;
+        const updatedWords = hasWordUpdates ? s.words.map(enrichWordToken) : s.words;
+        return {
+          ...s,
+          hindi: better || s.hindi,
+          words: updatedWords,
+        };
       });
+      const updatedPhotoLines = hasWordUpdates
+        ? para.photoLines.map((pl) => ({
+            ...pl,
+            tokens: pl.tokens.map((span) => ({
+              ...span,
+              token: enrichWordToken(span.token),
+            })),
+          }))
+        : para.photoLines;
       return {
         ...para,
+        words: hasWordUpdates ? para.words.map(enrichWordToken) : para.words,
         sentences: updatedSentences,
+        photoLines: updatedPhotoLines,
         hindi: updatedSentences.map((s) => s.hindi).join(' '),
       };
     });
-  }, [offlineParagraphs, onlineHindiMap, preferOnline]);
+  }, [enrichWordToken, offlineParagraphs, onlineHindiMap, onlineWordMap, preferOnline]);
 
   const lines: TranslatedLine[] = useMemo(() => {
     if (!preferOnline) return offlineLines;
+    const hasWordUpdates = Object.keys(onlineWordMap).length > 0;
     return offlineLines.map((l) => {
       const better = onlineHindiMap[l.english.trim()];
-      return better ? { ...l, hindi: better } : l;
+      return {
+        ...l,
+        hindi: better || l.hindi,
+        words: hasWordUpdates ? l.words.map(enrichWordToken) : l.words,
+      };
     });
-  }, [offlineLines, onlineHindiMap, preferOnline]);
+  }, [enrichWordToken, offlineLines, onlineHindiMap, onlineWordMap, preferOnline]);
 
   const hasOnlineEnhanced =
     preferOnline &&
@@ -423,10 +493,29 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     word: WordToken,
     loc?: { blockIndex: number; sentenceIndex?: number; charOffset: number }
   ) => {
-    setSelectedWord(word);
+    const resolvedToken = enrichWordToken(word);
+    setSelectedWord(resolvedToken);
     setSelectedWordLoc(loc ?? null);
-    if (word.clean) {
-      speakWord(word.clean);
+    if (resolvedToken.clean) {
+      speakWord(resolvedToken.clean);
+      if (!resolvedToken.foundInDict && preferOnline) {
+        const targetClean = resolvedToken.clean;
+        setIsLookingUpWord(true);
+        translateWordOnline(targetClean)
+          .then((meaning) => {
+            if (meaning) {
+              setOnlineWordMap((prev) => ({ ...prev, [targetClean]: meaning }));
+              setSelectedWord((curr) =>
+                curr && curr.clean === targetClean
+                  ? { ...curr, hindi: meaning, foundInDict: true }
+                  : curr
+              );
+            }
+          })
+          .finally(() => {
+            setIsLookingUpWord(false);
+          });
+      }
     }
   };
 
@@ -869,7 +958,15 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                       <span className="text-slate-400">·</span>
                       <span className="font-semibold text-blue-800">{selectedWord.pron}</span>
                       <span className="text-slate-400">·</span>
-                      <span className="font-semibold text-emerald-800">{selectedWord.hindi}</span>
+                      {selectedWord.foundInDict ? (
+                        <span className="font-semibold text-emerald-800">{selectedWord.hindi}</span>
+                      ) : isLookingUpWord ? (
+                        <span className="text-xs font-semibold text-blue-700">अर्थ खोज रहे हैं...</span>
+                      ) : (
+                        <span className="text-xs font-semibold text-amber-800">
+                          ऑफ़लाइन शब्दकोश में नहीं
+                        </span>
+                      )}
                     </div>
                     {practice.chunksEn.length > 1 && (
                       <div className="text-[11px] font-medium text-slate-700">
@@ -964,13 +1061,29 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() =>
-                        speakWordInHindi(
-                          selectedWord.clean,
-                          selectedWord.hindi,
-                          selectedWord.foundInDict
-                        )
-                      }
+                      onClick={async () => {
+                        let meaning = selectedWord.hindi;
+                        let found = selectedWord.foundInDict;
+                        if (!found && preferOnline && selectedWord.clean) {
+                          setIsLookingUpWord(true);
+                          const fetched = await translateWordOnline(selectedWord.clean);
+                          setIsLookingUpWord(false);
+                          if (fetched) {
+                            meaning = fetched;
+                            found = true;
+                            setOnlineWordMap((prev) => ({
+                              ...prev,
+                              [selectedWord.clean]: fetched,
+                            }));
+                            setSelectedWord((curr) =>
+                              curr && curr.clean === selectedWord.clean
+                                ? { ...curr, hindi: fetched, foundInDict: true }
+                                : curr
+                            );
+                          }
+                        }
+                        speakWordInHindi(selectedWord.clean, meaning, found);
+                      }}
                       className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
                     >
                       <Volume2 className="h-3 w-3" />
@@ -1091,11 +1204,11 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         </section>
       )}
 
-      {/* Optional Vocabulary Drawer */}
+      {/* Optional Vocabulary Drawer & Word Search */}
       {showWordsDrawer && (
         <section className="rounded-2xl border border-slate-200 bg-white p-3">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-slate-700">शब्द-अर्थ (सुनने के लिए टैप करें)</h2>
+            <h2 className="text-xs font-semibold text-slate-700">शब्द-अर्थ (खोजें या टैप करें)</h2>
             <button
               type="button"
               onClick={() => setShowWordsDrawer(false)}
@@ -1104,6 +1217,50 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               बंद करें
             </button>
           </div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const q = wordSearchQuery.trim();
+              if (!q) return;
+              const tok = enrichWordToken(lookupSingleWord(q));
+              setSelectedWord(tok);
+              setSelectedWordLoc(null);
+              if (tok.clean) {
+                speakWord(tok.clean);
+                if (!tok.foundInDict && preferOnline) {
+                  setIsLookingUpWord(true);
+                  const onlineHi = await translateWordOnline(tok.clean);
+                  setIsLookingUpWord(false);
+                  if (onlineHi) {
+                    setOnlineWordMap((prev) => ({ ...prev, [tok.clean]: onlineHi }));
+                    setSelectedWord((curr) =>
+                      curr && curr.clean === tok.clean
+                        ? { ...curr, hindi: onlineHi, foundInDict: true }
+                        : curr
+                    );
+                  }
+                }
+              }
+            }}
+            className="mb-2.5 flex items-center gap-1.5"
+          >
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={wordSearchQuery}
+                onChange={(e) => setWordSearchQuery(e.target.value)}
+                placeholder="कोई भी स्पेलिंग लिखकर हिंदी अर्थ देखें..."
+                className="h-8 w-full rounded-lg border border-slate-300 bg-slate-50 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:bg-white focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="inline-flex h-8 items-center rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+            >
+              खोजें
+            </button>
+          </form>
           <div className="grid max-h-[190px] grid-cols-2 gap-1.5 overflow-y-auto">
             {uniqueWords.map((token) => (
               <button
@@ -1114,7 +1271,13 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               >
                 <span className="text-xs font-bold text-slate-900 truncate w-full">{token.clean}</span>
                 <span className="text-[11px] font-medium text-blue-700 truncate w-full">{token.pron}</span>
-                <span className="text-[11px] text-slate-700 truncate w-full">{token.hindi}</span>
+                <span
+                  className={`text-[11px] truncate w-full ${
+                    token.foundInDict ? 'text-slate-700' : 'text-amber-700'
+                  }`}
+                >
+                  {token.foundInDict ? token.hindi : 'शब्दकोश में नहीं'}
+                </span>
               </button>
             ))}
           </div>
