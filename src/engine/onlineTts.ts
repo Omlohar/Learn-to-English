@@ -28,18 +28,31 @@ export function sanitizeHindiTextForAudio(raw: string, keepDanda = true): string
   return keepDanda ? cleaned : cleaned.replace(/।/g, '. ');
 }
 
+export function sanitizeIndicTextForAudio(raw: string): string {
+  return raw
+    .replace(/[_|\\/<>~^*#[\]{}]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function splitTextForOnlineTts(
   raw: string,
-  lang: 'hi' | 'en-IN' | 'en-US',
+  lang: string,
   maxLen = 155
 ): string[] {
-  const text =
-    lang === 'hi' ? sanitizeHindiTextForAudio(raw, true) : sanitizeEnglishTextForAudio(raw);
+  const isEn = lang.startsWith('en');
+  const isDeva = lang === 'hi' || lang === 'mr' || lang === 'ne';
+  const text = isEn
+    ? sanitizeEnglishTextForAudio(raw)
+    : isDeva
+      ? sanitizeHindiTextForAudio(raw, true)
+      : sanitizeIndicTextForAudio(raw);
   if (!text) return [];
   if (text.length <= maxLen) return [text];
 
   const safeParts = text
     .replace(/([।.!?,;:])\s+/g, '$1\n')
+    .replace(/([。！？，；：])/g, '$1\n')
     .split('\n')
     .map((p) => p.trim())
     .filter(Boolean);
@@ -55,7 +68,19 @@ export function splitTextForOnlineTts(
         buf = buf ? `${buf} ${w}` : w;
       } else {
         if (buf) chunks.push(buf);
-        buf = w.slice(0, maxLen);
+        if (w.length > maxLen) {
+          for (let pos = 0; pos < w.length; pos += maxLen) {
+            const slice = w.slice(pos, pos + maxLen);
+            if (slice.length === maxLen || pos + maxLen < w.length) {
+              chunks.push(slice);
+            } else {
+              buf = slice;
+            }
+          }
+          if (w.length % maxLen === 0) buf = '';
+        } else {
+          buf = w;
+        }
       }
     }
     if (buf) chunks.push(buf);
@@ -176,7 +201,7 @@ function toAudioPlaybackRate(speechRate: number): number {
 }
 
 export interface OnlineTtsOptions {
-  lang: 'hi' | 'en-IN' | 'en-US';
+  lang: string;
   rate: number;
   onDone: () => void;
   onFail: () => void;
@@ -254,7 +279,7 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
     if (typeof window !== 'undefined') {
       activeTimeoutId = window.setTimeout(() => {
         failNow();
-      }, 4500);
+      }, 8000);
     }
 
     const clearLoadTimeout = () => {

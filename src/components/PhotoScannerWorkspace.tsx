@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { SAMPLE_CHAPTERS, SampleChapter, generateSampleBookPhotoDataUrl } from '../data/samples';
+import { TargetLangCode, getTargetLanguage } from '../engine/languages';
 import {
   CropRegion,
   PreprocessMode,
@@ -26,6 +27,7 @@ interface PhotoScannerWorkspaceProps {
   onClearPendingAutoScan: () => void;
   onImageSelected: (dataUrl: string | null, autoScan?: boolean) => void;
   onChapterReady: (title: string, rawText: string, source: 'camera' | 'upload' | 'text' | 'sample') => void;
+  targetLang?: TargetLangCode;
 }
 
 type InputSubTab = 'photo' | 'samples' | 'paste';
@@ -58,7 +60,9 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   onClearPendingAutoScan,
   onImageSelected,
   onChapterReady,
+  targetLang = 'hi',
 }) => {
+  const langInfo = getTargetLanguage(targetLang);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSourceRef = useRef<'camera' | 'upload'>('camera');
   const [subTab, setSubTab] = useState<InputSubTab>('photo');
@@ -266,10 +270,10 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       {/* Compact Action Card */}
       <section className="rounded-2xl border border-slate-200 bg-white p-3.5">
         <p className="text-[11px] font-semibold text-emerald-700">
-          100% ऑफ़लाइन · बिना इंटरनेट · शून्य API खर्च
+          28 भाषाएँ · बिना API खर्च · फ़ोन ऑफ़लाइन मोड
         </p>
         <h1 className="font-display mt-0.5 text-base font-bold text-slate-900">
-          किताब की फ़ोटो लें, तुरंत पढ़ना व हिंदी अर्थ देखें
+          किताब की फ़ोटो लें, तुरंत पढ़ना व {langInfo.labelHi} अर्थ देखें
         </h1>
 
         <div className="mt-3 grid grid-cols-2 gap-2">
@@ -581,7 +585,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         पहचान थोड़ी धुंधली रही (स्पष्टता {lowConfidenceDraft.confidence}%)
                       </p>
                       <p className="mt-0.5 text-[11px] text-amber-900 leading-relaxed">
-                        अगर शब्द गलत दिखें तो फ़ोटो क्रॉप करें, &quot;हल्का ग्रे&quot; फ़िल्टर चुनें, या नीचे सही करके पढ़ें:
+                        अगर शब्द गलत दिखें तो फ़ोटो क्रॉप करें, &quot;साफ़ ग्रे&quot; फ़िल्टर चुनें, या नीचे सही करके पढ़ें:
                       </p>
                     </div>
                   </div>

@@ -697,11 +697,11 @@ function repairTokenWithLexicon(token: string): string {
     fixed = fixed
       .replace(/([a-z])\|([a-z])/g, '$1l$2')
       .replace(/([a-z])\|/g, '$1l')
-      .replace(/\|([a-z]{2,})/g, (_, rest: string) => {
+      .replace(/\|([a-z]{1,})/g, (_, rest: string) => {
         const lCand = `l${rest.toLowerCase()}`;
         const iCand = `i${rest.toLowerCase()}`;
-        if (LEXICON[lCand]) return `l${rest}`;
-        if (LEXICON[iCand]) return `I${rest}`;
+        if (LEXICON[lCand] || IRREGULAR_FORMS[lCand]) return `l${rest}`;
+        if (LEXICON[iCand] || IRREGULAR_FORMS[iCand]) return `I${rest}`;
         return `l${rest}`;
       })
       .replace(/^\|$/g, 'I')
@@ -709,7 +709,13 @@ function repairTokenWithLexicon(token: string): string {
   }
 
   // Fix digits accidentally misread inside alphabetic words (0 -> o, 1 -> l, 5 -> s)
-  if (/[A-Za-z]/.test(fixed) && /[015]/.test(fixed)) {
+  const twoCharFix: Record<string, string> = {
+    '0f': 'of', '0F': 'OF', '0n': 'on', '0N': 'ON', '0r': 'or', '0R': 'OR',
+    '1n': 'in', '1N': 'In', '1s': 'is', '1S': 'Is', '1t': 'it', '1T': 'It', '1f': 'if', '1F': 'If',
+  };
+  if (twoCharFix[fixed]) {
+    fixed = twoCharFix[fixed];
+  } else if (/[A-Za-z]/.test(fixed) && /[015]/.test(fixed)) {
     const letterCount = (fixed.match(/[A-Za-z]/g) || []).length;
     if (letterCount >= 2 && !/^\d+(st|nd|rd|th|s)$/i.test(fixed)) {
       fixed = fixed.replace(/0/g, 'o').replace(/1/g, 'l').replace(/5/g, 's');

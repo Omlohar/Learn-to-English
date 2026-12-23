@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { BookOpen, RotateCw, Trash2, Volume2 } from 'lucide-react';
+import { TargetLangCode, getTargetLanguage } from '../engine/languages';
+import { transliterateDevanagari } from '../engine/scriptTranslit';
 import { SavedChapter, SavedWord } from '../hooks/useLocalLibrary';
 import { useOfflineSpeech } from '../hooks/useOfflineSpeech';
 
@@ -10,6 +12,7 @@ interface LibraryAndVocabProps {
   onDeleteChapter: (id: string) => void;
   onRemoveWord: (word: SavedWord) => void;
   preferOnline?: boolean;
+  targetLang?: TargetLangCode;
 }
 
 export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
@@ -19,8 +22,10 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
   onDeleteChapter,
   onRemoveWord,
   preferOnline = false,
+  targetLang = 'hi',
 }) => {
-  const { speakWord } = useOfflineSpeech(preferOnline);
+  const { speakWord } = useOfflineSpeech(preferOnline, targetLang);
+  const langInfo = getTargetLanguage(targetLang);
   const [tab, setTab] = useState<'chapters' | 'words'>('chapters');
   const [quizIndex, setQuizIndex] = useState(0);
   const [showAnswer, setShowAnswer] = useState(false);
@@ -126,10 +131,16 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
 
                 {showAnswer && (
                   <div className="mt-3 border-t border-slate-200 pt-3 space-y-0.5">
-                    <p className="text-xs font-semibold text-blue-800">
-                      पढ़ें: {activeFlashcard.pron}
+                    <p
+                      dir={langInfo.translitPronToOwnScript && langInfo.rtl ? 'rtl' : undefined}
+                      className="text-xs font-semibold text-blue-800"
+                    >
+                      पढ़ें: {transliterateDevanagari(activeFlashcard.pron, targetLang)}
                     </p>
-                    <p className="text-sm font-bold text-emerald-800">
+                    <p
+                      dir={/[\u0600-\u06FF]/.test(activeFlashcard.hindi) ? 'rtl' : undefined}
+                      className="text-sm font-bold text-emerald-800"
+                    >
                       अर्थ: {activeFlashcard.hindi}
                     </p>
                   </div>
@@ -174,9 +185,19 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
                     <div>
                       <p className="text-sm font-bold text-slate-900">{item.word}</p>
                       <p className="text-xs text-slate-600 mt-0.5">
-                        <span className="text-blue-700 font-medium">{item.pron}</span>
+                        <span
+                          dir={langInfo.translitPronToOwnScript && langInfo.rtl ? 'rtl' : undefined}
+                          className="text-blue-700 font-medium"
+                        >
+                          {transliterateDevanagari(item.pron, targetLang)}
+                        </span>
                         {' · '}
-                        <span className="text-emerald-800 font-medium">{item.hindi}</span>
+                        <span
+                          dir={/[\u0600-\u06FF]/.test(item.hindi) ? 'rtl' : undefined}
+                          className="text-emerald-800 font-medium"
+                        >
+                          {item.hindi}
+                        </span>
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">

@@ -1,23 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  TargetLangCode,
+  getTargetLanguage,
+  isTargetLanguageVoice,
+  matchesLanguageScript,
+} from '../engine/languages';
+import {
   ONLINE_EN_IN_VOICE_ID,
   ONLINE_EN_US_VOICE_ID,
   ONLINE_HINDI_VOICE_ID,
   sanitizeEnglishTextForAudio,
   sanitizeHindiTextForAudio,
+  sanitizeIndicTextForAudio,
   speakTextOnline,
   stopOnlineAudio,
   unlockOnlineAudio,
 } from '../engine/onlineTts';
 import { wordToDevanagari } from '../engine/phonetics';
-
-function isHindiVoice(v: SpeechSynthesisVoice): boolean {
-  const lang = v.lang.toLowerCase().replace('_', '-');
-  if (lang === 'hi' || lang.startsWith('hi-') || lang === 'hin' || lang.startsWith('hin-')) {
-    return true;
-  }
-  return !lang.startsWith('en') && /hindi|हिन्दी|हिंदी/i.test(v.name);
-}
 
 function isOnlineEnVoiceId(name: string): boolean {
   return name === ONLINE_EN_IN_VOICE_ID || name === ONLINE_EN_US_VOICE_ID;
@@ -59,7 +58,13 @@ export interface SentenceRange {
   end: number;
 }
 
-export function useOfflineSpeech(preferOnlineVoice = false) {
+export function useOfflineSpeech(
+  preferOnlineVoice = false,
+  targetLang: TargetLangCode = 'hi'
+) {
+  const langInfo = getTargetLanguage(targetLang);
+  const canUseOnlineTargetTts = Boolean(langInfo.onlineTtsCode);
+
   const [isSupported, setIsSupported] = useState(false);
   const [isSpeakingAll, setIsSpeakingAll] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -76,13 +81,17 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
     preferOnlineVoice ? ONLINE_EN_IN_VOICE_ID : ''
   );
   const [hindiVoiceName, setHindiVoiceNameState] = useState<string>(
-    preferOnlineVoice ? ONLINE_HINDI_VOICE_ID : ''
+    preferOnlineVoice && canUseOnlineTargetTts ? ONLINE_HINDI_VOICE_ID : ''
   );
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [hindiVoices, setHindiVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
 
   const userPickedEnRef = useRef(false);
   const userPickedHiRef = useRef(false);
+  const voiceNameRef = useRef<string>(voiceName);
+  const hindiVoiceNameRef = useRef<string>(hindiVoiceName);
+  const prevTargetLangRef = useRef<TargetLangCode>(targetLang);
   const cancelledRef = useRef(false);
   const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const gapTimerRef = useRef<number | null>(null);
@@ -95,22 +104,50 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
   const savedHindiBlocksRef = useRef<string[]>([]);
   const savedHindiSentencesRef = useRef<string[][]>([]);
 
+  useEffect(() => {
+    voiceNameRef.current = voiceName;
+  }, [voiceName]);
+
+  useEffect(() => {
+    hindiVoiceNameRef.current = hindiVoiceName;
+  }, [hindiVoiceName]);
+
+  const clearAudioNotice = useCallback(() => {
+    setAudioNotice(null);
+  }, []);
+
   const setVoiceName = useCallback((name: string) => {
     userPickedEnRef.current = !isOnlineEnVoiceId(name);
+    voiceNameRef.current = name;
     setVoiceNameState(name);
   }, []);
 
   const setHindiVoiceName = useCallback((name: string) => {
     userPickedHiRef.current = name !== ONLINE_HINDI_VOICE_ID;
+    hindiVoiceNameRef.current = name;
     setHindiVoiceNameState(name);
+    setAudioNotice(null);
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      setIsSupported(false);
+    const hasSynth = typeof window !== 'undefined' && 'speechSynthesis' in window;
+    const hasAudio = typeof window !== 'undefined' && typeof Audio !== 'undefined';
+    setIsSupported(hasSynth || hasAudio);
+    if (!hasSynth) {
+      if (prevTargetLangRef.current !== targetLang) {
+        prevTargetLangRef.current = targetLang;
+        userPickedHiRef.current = false;
+        stopOnlineAudio();
+        setAudioNotice(null);
+      }
+      if (preferOnlineVoice) {
+        if (!userPickedEnRef.current) {
+          setVoiceNameState(ONLINE_EN_IN_VOICE_ID);
+        }
+        setHindiVoiceNameState(canUseOnlineTargetTts ? ONLINE_HINDI_VOICE_ID : '');
+      }
       return;
     }
-    setIsSupported(true);
 
     const loadVoices = () => {
       const all = window.speechSynthesis.getVoices();
@@ -132,18 +169,29 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
           return bScore - aScore;
         });
 
+      if (prevTargetLangRef.current !== targetLang) {
+        prevTargetLangRef.current = targetLang;
+        userPickedHiRef.current = false;
+        setAudioNotice(null);
+        stopOnlineAudio();
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+      }
+
       const hiList = all
-        .filter(isHindiVoice)
+        .filter((v) => isTargetLanguageVoice(v, targetLang))
         .sort((a, b) => {
           const aNet = !a.localService;
           const bNet = !b.localService;
+          const targetNorm = langInfo.ttsLang.toLowerCase();
           const aScore =
             (preferOnlineVoice ? (aNet ? 5 : 1) : a.localService ? 5 : 0) +
-            (a.lang.toLowerCase().replace('_', '-') === 'hi-in' ? 2 : 0) +
+            (a.lang.toLowerCase().replace('_', '-') === targetNorm ? 2 : 0) +
             (/google/i.test(a.name) ? 1 : 0);
           const bScore =
             (preferOnlineVoice ? (bNet ? 5 : 1) : b.localService ? 5 : 0) +
-            (b.lang.toLowerCase().replace('_', '-') === 'hi-in' ? 2 : 0) +
+            (b.lang.toLowerCase().replace('_', '-') === targetNorm ? 2 : 0) +
             (/google/i.test(b.name) ? 1 : 0);
           return bScore - aScore;
         });
@@ -151,19 +199,34 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
       setVoices(enList);
       setHindiVoices(hiList);
 
+      const currEn = voiceNameRef.current;
+      const currHi = hindiVoiceNameRef.current;
+
       if (preferOnlineVoice) {
-        if (!userPickedEnRef.current || !voiceName) {
+        if (!userPickedEnRef.current || !currEn) {
+          voiceNameRef.current = ONLINE_EN_IN_VOICE_ID;
           setVoiceNameState(ONLINE_EN_IN_VOICE_ID);
         }
-        if (!userPickedHiRef.current || !hindiVoiceName) {
-          setHindiVoiceNameState(ONLINE_HINDI_VOICE_ID);
+        if (canUseOnlineTargetTts) {
+          if (!userPickedHiRef.current || !currHi) {
+            hindiVoiceNameRef.current = ONLINE_HINDI_VOICE_ID;
+            setHindiVoiceNameState(ONLINE_HINDI_VOICE_ID);
+          }
+        } else if (!userPickedHiRef.current || currHi === ONLINE_HINDI_VOICE_ID) {
+          const nextHi = hiList[0]?.name || '';
+          hindiVoiceNameRef.current = nextHi;
+          setHindiVoiceNameState(nextHi);
         }
       } else {
-        if (!userPickedEnRef.current || isOnlineEnVoiceId(voiceName)) {
-          setVoiceNameState(enList[0]?.name || '');
+        if (!userPickedEnRef.current || isOnlineEnVoiceId(currEn)) {
+          const nextEn = enList[0]?.name || '';
+          voiceNameRef.current = nextEn;
+          setVoiceNameState(nextEn);
         }
-        if (!userPickedHiRef.current || hindiVoiceName === ONLINE_HINDI_VOICE_ID) {
-          setHindiVoiceNameState(hiList[0]?.name || '');
+        if (!userPickedHiRef.current || currHi === ONLINE_HINDI_VOICE_ID) {
+          const nextHi = hiList[0]?.name || '';
+          hindiVoiceNameRef.current = nextHi;
+          setHindiVoiceNameState(nextHi);
         }
       }
     };
@@ -178,7 +241,7 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
-  }, [preferOnlineVoice, voiceName, hindiVoiceName]);
+  }, [canUseOnlineTargetTts, langInfo.ttsLang, preferOnlineVoice, targetLang]);
 
   useEffect(() => {
     return () => {
@@ -257,29 +320,34 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
 
   const createHindiUtterance = useCallback(
     (hindiText: string, customRate?: number, forceLocalOnly = false) => {
-      const cleanHi = sanitizeHindiTextForAudio(hindiText, false);
+      const cleanHi = langInfo.isDevanagari
+        ? sanitizeHindiTextForAudio(hindiText, false)
+        : sanitizeIndicTextForAudio(hindiText);
       const u = new SpeechSynthesisUtterance(cleanHi);
-      u.lang = 'hi-IN';
-      // Keep Hindi calm & articulate on Android TTS (avoid rushed clipping)
+      const targetNorm = langInfo.ttsLang.toLowerCase();
+      u.lang = langInfo.ttsLang;
+      // Keep Indic speech calm & articulate on Android TTS (avoid rushed clipping)
       u.rate = customRate ?? Math.max(0.74, Math.min(0.95, rate));
       u.pitch = 1;
 
       const availableHi =
         hindiVoices.length > 0
           ? hindiVoices
-          : window.speechSynthesis.getVoices().filter(isHindiVoice);
+          : window.speechSynthesis
+              .getVoices()
+              .filter((v) => isTargetLanguageVoice(v, targetLang));
 
       const chosen = forceLocalOnly
-        ? availableHi.find((v) => v.localService && v.lang.toLowerCase().replace('_', '-') === 'hi-in') ||
+        ? availableHi.find((v) => v.localService && v.lang.toLowerCase().replace('_', '-') === targetNorm) ||
           availableHi.find((v) => v.localService)
         : (hindiVoiceName !== ONLINE_HINDI_VOICE_ID
             ? availableHi.find((v) => v.name === hindiVoiceName)
             : undefined) ||
           (preferOnlineVoice
-            ? availableHi.find((v) => !v.localService && v.lang.toLowerCase().replace('_', '-') === 'hi-in')
+            ? availableHi.find((v) => !v.localService && v.lang.toLowerCase().replace('_', '-') === targetNorm)
             : undefined) ||
-          availableHi.find((v) => v.localService && v.lang.toLowerCase().replace('_', '-') === 'hi-in') ||
-          availableHi.find((v) => v.lang.toLowerCase().replace('_', '-') === 'hi-in') ||
+          availableHi.find((v) => v.localService && v.lang.toLowerCase().replace('_', '-') === targetNorm) ||
+          availableHi.find((v) => v.lang.toLowerCase().replace('_', '-') === targetNorm) ||
           availableHi.find((v) => v.localService) ||
           availableHi[0];
 
@@ -289,7 +357,7 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
       }
       return u;
     },
-    [hindiVoiceName, hindiVoices, preferOnlineVoice, rate]
+    [hindiVoiceName, hindiVoices, langInfo.isDevanagari, langInfo.ttsLang, preferOnlineVoice, rate, targetLang]
   );
 
   const safeSpeak = useCallback((utterance: SpeechSynthesisUtterance) => {
@@ -301,7 +369,9 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
   }, []);
 
   const shouldUseOnlineHindi =
-    preferOnlineVoice && (!userPickedHiRef.current || hindiVoiceName === ONLINE_HINDI_VOICE_ID);
+    preferOnlineVoice &&
+    canUseOnlineTargetTts &&
+    (!userPickedHiRef.current || hindiVoiceName === ONLINE_HINDI_VOICE_ID);
 
   const shouldUseOnlineEnglish =
     preferOnlineVoice && (!userPickedEnRef.current || isOnlineEnVoiceId(voiceName));
@@ -318,6 +388,10 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
       onWordOffset?: (charOffsetInStr: number) => void
     ) => {
       if (cancelledRef.current) return;
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        onFail();
+        return;
+      }
       const uEn = createUtterance(enStr, customRate, false);
       activeUtteranceRef.current = uEn;
       uEn.onboundary = (event) => {
@@ -389,6 +463,29 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
   const speakHindiViaSynth = useCallback(
     (hindiStr: string, onDone: () => void, onFail: () => void) => {
       if (cancelledRef.current) return;
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setAudioNotice(
+          `${langInfo.labelHi} आवाज़ अभी उपलब्ध नहीं है। इंटरनेट जाँचें या "ऑनलाइन" मोड चुनें।`
+        );
+        onDone();
+        return;
+      }
+      const availableForLang =
+        hindiVoices.length > 0
+          ? hindiVoices
+          : window.speechSynthesis
+              .getVoices()
+              .filter((v) => isTargetLanguageVoice(v, targetLang));
+      // Never feed non-English Indian script to an unrelated English voice
+      if (availableForLang.length === 0) {
+        setAudioNotice(
+          langInfo.onlineTtsCode
+            ? `${langInfo.labelHi} ऑडियो अभी नहीं चल पाया — इंटरनेट जाँचें या डिवाइस में ${langInfo.offlineHintHi} आवाज़ डाउनलोड करें।`
+            : `${langInfo.labelHi} आवाज़ डिवाइस में डाउनलोड नहीं है — Settings → Text-to-speech → ${langInfo.offlineHintHi} डाउनलोड करें।`
+        );
+        onDone();
+        return;
+      }
       const uHi = createHindiUtterance(hindiStr, undefined, false);
       activeUtteranceRef.current = uHi;
       uHi.onend = () => {
@@ -412,30 +509,37 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
       };
       safeSpeak(uHi);
     },
-    [createHindiUtterance, safeSpeak]
+    [createHindiUtterance, hindiVoices, langInfo.labelHi, langInfo.offlineHintHi, langInfo.onlineTtsCode, safeSpeak, targetLang]
   );
 
   const speakHindiUnified = useCallback(
     (hindiStr: string, onDone: () => void, onFail: () => void) => {
       if (cancelledRef.current) return;
-      if (shouldUseOnlineHindi) {
-        speakTextOnline(hindiStr, {
-          lang: 'hi',
+      const trimmed = hindiStr.trim();
+      // Ironclad guard: NEVER feed wrong-script text (like Hindi Devanagari) to a non-Devanagari voice
+      if (!trimmed || (!langInfo.isDevanagari && !matchesLanguageScript(trimmed, targetLang))) {
+        onDone();
+        return;
+      }
+      setAudioNotice(null);
+      if (shouldUseOnlineHindi && langInfo.onlineTtsCode) {
+        speakTextOnline(trimmed, {
+          lang: langInfo.onlineTtsCode,
           rate,
           onDone: () => {
             if (!cancelledRef.current) onDone();
           },
           onFail: () => {
             if (!cancelledRef.current) {
-              speakHindiViaSynth(hindiStr, onDone, onFail);
+              speakHindiViaSynth(trimmed, onDone, onFail);
             }
           },
         });
         return;
       }
-      speakHindiViaSynth(hindiStr, onDone, onFail);
+      speakHindiViaSynth(trimmed, onDone, onFail);
     },
-    [rate, shouldUseOnlineHindi, speakHindiViaSynth]
+    [langInfo.isDevanagari, langInfo.onlineTtsCode, rate, shouldUseOnlineHindi, speakHindiViaSynth, targetLang]
   );
 
   const speakWord = useCallback(
@@ -535,7 +639,7 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
     [clearTimersAndCancel, isSupported, speakEnglishUnified, speakEnglishViaSynth]
   );
 
-  /** Explains the word's meaning aloud purely in Hindi */
+  /** Explains the word's meaning aloud in the selected target language */
   const speakWordInHindi = useCallback(
     (word: string, hindiMeaning: string, foundInDict = true) => {
       if (!isSupported || !word.trim()) return;
@@ -546,16 +650,24 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
       setIsPaused(false);
       setActivePhase('hi');
       const pron = wordToDevanagari(word);
-      const spokenHi =
-        foundInDict && hindiMeaning && hindiMeaning !== pron
-          ? `${pron} का हिंदी अर्थ है ${hindiMeaning}`
-          : `${pron} का हिंदी शब्दकोश अर्थ उपलब्ध नहीं है`;
       const done = () => {
         if (!cancelledRef.current) setActivePhase(null);
       };
-      speakHindiUnified(spokenHi, done, done);
+      if (targetLang === 'hi') {
+        const spokenHi =
+          foundInDict && hindiMeaning && hindiMeaning !== pron
+            ? `${pron} का हिंदी अर्थ है ${hindiMeaning}`
+            : `${pron} का हिंदी शब्दकोश अर्थ उपलब्ध नहीं है`;
+        speakHindiUnified(spokenHi, done, done);
+        return;
+      }
+      if (hindiMeaning && hindiMeaning !== pron) {
+        speakHindiUnified(hindiMeaning, done, done);
+      } else {
+        speakEnglishUnified(word.toLowerCase(), done, done);
+      }
     },
-    [clearTimersAndCancel, isSupported, speakHindiUnified]
+    [clearTimersAndCancel, isSupported, speakEnglishUnified, speakHindiUnified, targetLang]
   );
 
   /** Speaks any Hindi translation text aloud */
@@ -889,8 +1001,12 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
         };
 
         if (mode === 'hi') {
+          if (!item.hindiText.trim()) {
+            advanceNext();
+            return;
+          }
           setActivePhase('hi');
-          speakHindiUnified(item.hindiText || item.text, advanceNext, handleErr);
+          speakHindiUnified(item.hindiText, advanceNext, handleErr);
           return;
         }
 
@@ -980,6 +1096,8 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
     hasHindiVoice: hindiVoices.length > 0,
     usingOnlineHindiVoice: shouldUseOnlineHindi,
     usingOnlineEnglishVoice: shouldUseOnlineEnglish,
+    audioNotice,
+    clearAudioNotice,
     hindiVoices,
     hindiVoiceName,
     setHindiVoiceName,

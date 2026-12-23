@@ -740,7 +740,24 @@ export function splitWordForPractice(rawWord: string): {
   chunksEn: string[];
   chunksPron: string[];
 } {
-  const clean = rawWord.toLowerCase().replace(/[^a-z]/g, '');
+  const trimmed = rawWord.toLowerCase().trim();
+  if (trimmed.includes('-')) {
+    const parts = trimmed.split('-').map((p) => p.replace(/[^a-z]/g, '')).filter(Boolean);
+    if (parts.length >= 2) {
+      return {
+        chunksEn: parts,
+        chunksPron: parts.map((p) => wordToDevanagari(p) || p),
+      };
+    }
+  }
+  if (trimmed === "o'clock") {
+    return {
+      chunksEn: ['o', 'clock'],
+      chunksPron: ['ओ', 'क्लॉक'],
+    };
+  }
+
+  const clean = trimmed.replace(/[^a-z]/g, '');
   if (!clean) return { chunksEn: [], chunksPron: [] };
   if (clean.length <= 4) {
     return {
@@ -749,9 +766,9 @@ export function splitWordForPractice(rawWord: string): {
     };
   }
 
-  // Split around vowel-consonant boundaries while keeping common digraphs intact
+  // Split around vowel-consonant boundaries while keeping common digraphs & suffixes intact
   const rough = clean
-    .replace(/(tion|sion|ment|ness|able|ful|less|ing|ed)$/gi, '|$1')
+    .replace(/(fully|tion|sion|ment|ness|able|ible|ful|less|ing|ed)$/gi, '|$1')
     .replace(/([bcdfghjklmnpqrstvwxyz])([aeiouy]+[bcdfghjklmnpqrstvwxyz]{1,2})(?=[aeiouy])/gi, '$1$2|')
     .replace(/([aeiouy])([bcdfghjklmnpqrstvwxyz])([bcdfghjklmnpqrstvwxyz][aeiouy])/gi, '$1$2|$3');
 
