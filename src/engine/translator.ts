@@ -231,17 +231,19 @@ function resolveCoreAndSuffix(clean: string, pron: string): ResolvedWord | null 
   }
 
   const irr = IRREGULAR_FORMS[clean];
-  if (irr && LEXICON[irr.base]) {
+  if (irr && (LEXICON[irr.base] || irr.hi)) {
     const entry = LEXICON[irr.base];
-    let hi = entry.hi;
-    if (irr.tense === 'past' && entry.pastHi) hi = entry.pastHi;
+    let hi = irr.hi || entry?.hi || clean;
+    if (!irr.hi && irr.tense === 'past' && entry?.pastHi) hi = entry.pastHi;
     return {
       clean,
       base: irr.base,
-      entry,
+      entry: entry
+        ? { ...entry, hi: irr.hi || entry.hi, pron: irr.pron || entry.pron }
+        : { hi, pron: irr.pron || pron, pos: irr.tense === 'pl' ? 'n' : irr.tense === 'comp' ? 'adj' : 'v' },
       tense: irr.tense,
       hindi: hi,
-      pron,
+      pron: irr.pron || pron,
       foundInDict: true,
     };
   }
@@ -592,7 +594,7 @@ function resolveWord(rawToken: string): ResolvedWord {
         base: rootRes.base,
         entry: rootRes.entry,
         tense: 'base',
-        hindi: `${rootRes.hindi} का`,
+        hindi: `${toObliquePhrase(rootRes.hindi)} का`,
         pron,
         foundInDict: true,
       };

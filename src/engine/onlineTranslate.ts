@@ -19,7 +19,10 @@ function hasDevanagari(text: string): boolean {
 }
 
 function normalizeLookupWord(raw: string): string {
-  return raw.toLowerCase().replace(/^[^a-z0-9'-]+|[^a-z0-9'-]+$/g, '');
+  return raw
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/^[^a-z0-9'-]+|[^a-z0-9'-]+$/g, '');
 }
 
 function loadCacheOnce(): void {

@@ -155,6 +155,7 @@ export function stopOnlineAudio(): void {
       sharedAudio.onerror = null;
       sharedAudio.onplaying = null;
       sharedAudio.oncanplay = null;
+      sharedAudio.onloadedmetadata = null;
       sharedAudio.ontimeupdate = null;
       sharedAudio.pause();
       sharedAudio.removeAttribute('src');
@@ -225,6 +226,7 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
     audio.onerror = null;
     audio.onplaying = null;
     audio.oncanplay = null;
+    audio.onloadedmetadata = null;
     audio.ontimeupdate = null;
   };
 
@@ -262,10 +264,23 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
       }
     };
 
+    audio.onloadedmetadata = () => {
+      if (myToken !== activePlayToken) return;
+      try {
+        audio.playbackRate = playbackRate;
+      } catch {
+        // ignore unsupported playbackRate error
+      }
+    };
     audio.oncanplay = clearLoadTimeout;
     audio.onplaying = () => {
       clearLoadTimeout();
       audioUnlocked = true;
+      try {
+        audio.playbackRate = playbackRate;
+      } catch {
+        // ignore unsupported playbackRate error
+      }
     };
     audio.ontimeupdate = () => {
       if (myToken !== activePlayToken || !onProgress) return;

@@ -177,10 +177,21 @@ export function useOfflineSpeech(preferOnlineVoice = false) {
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
-      stopOnlineAudio();
-      window.speechSynthesis.cancel();
     };
   }, [preferOnlineVoice, voiceName, hindiVoiceName]);
+
+  useEffect(() => {
+    return () => {
+      if (gapTimerRef.current !== null) {
+        window.clearTimeout(gapTimerRef.current);
+        gapTimerRef.current = null;
+      }
+      stopOnlineAudio();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const clearTimersAndCancel = useCallback(() => {
     if (gapTimerRef.current !== null) {

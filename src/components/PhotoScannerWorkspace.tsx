@@ -15,9 +15,8 @@ import { SAMPLE_CHAPTERS, SampleChapter, generateSampleBookPhotoDataUrl } from '
 import {
   CropRegion,
   PreprocessMode,
-  preprocessImageForOCR,
   rotateImageDataUrl,
-  runOfflineOCR,
+  runSmartOfflineOCR,
 } from '../engine/ocr';
 
 interface PhotoScannerWorkspaceProps {
@@ -61,10 +60,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   onChapterReady,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastSourceRef = useRef<'camera' | 'upload'>('camera');
   const [subTab, setSubTab] = useState<InputSubTab>('photo');
   const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0);
   const [rotatedPreview, setRotatedPreview] = useState<string | null>(null);
-  const [preprocessMode, setPreprocessMode] = useState<PreprocessMode>('adaptive');
+  const [preprocessMode, setPreprocessMode] = useState<PreprocessMode>('auto');
   const [cropOpen, setCropOpen] = useState<boolean>(false);
   const [cropTrim, setCropTrim] = useState<CropTrim>(DEFAULT_TRIM);
   const [autoScanOnPhoto, setAutoScanOnPhoto] = useState<boolean>(true);
@@ -126,38 +126,38 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       setLowConfidenceDraft(null);
       setOcrProgress(4);
       setOcrStatus(
-        mode === 'adaptive'
-          ? 'छाया हटाकर अक्षर साफ़ किए जा रहे हैं...'
-          : 'फ़ोटो साफ़ किया जा रहा है...'
+        mode === 'auto'
+          ? 'फ़ोटो को साफ़ व शार्प किया जा रहा है...'
+          : mode === 'invert'
+            ? 'डार्क बैकग्राउंड साफ़ किया जा रहा है...'
+            : 'फ़ोटो साफ़ किया जा रहा है...'
       );
 
       try {
         const cropRegion = trimToCropRegion(trim);
-        const cleanedImg = await preprocessImageForOCR(imgSrc, {
-          rotationDeg: rot,
-          mode,
-          crop: cropRegion,
-        });
-
-        const { text, confidence } = await runOfflineOCR(
-          cleanedImg,
+        const { text, confidence, dictRatio } = await runSmartOfflineOCR(
+          imgSrc,
+          {
+            rotationDeg: rot,
+            mode,
+            crop: cropRegion,
+          },
           (pct, label) => {
             setOcrProgress(pct);
             setOcrStatus(label);
-          },
-          { singleBlock: Boolean(cropRegion) }
+          }
         );
 
         const cleanText = text.trim();
         if (!cleanText || cleanText.length < 3) {
           setOcrError(
-            'फ़ोटो में साफ़ इंग्लिश शब्द नहीं मिले। कृपया फ़ोटो घुमाएँ, केवल पैराग्राफ क्रॉप करें, या "हल्का ग्रे" फ़िल्टर आज़माएँ।'
+            'फ़ोटो में साफ़ इंग्लिश शब्द नहीं मिल सके। कृपया फ़ोटो घुमाएँ, केवल टेक्स्ट वाला हिस्सा क्रॉप करें, या "डार्क फ़ोटो" मोड से स्कैन करें।'
           );
           return;
         }
 
-        // If confidence is low, let user inspect/fix or crop & re-scan instead of blindly pushing garbled words
-        if (confidence > 0 && confidence < 66) {
+        // Only pause for manual review if both confidence and dictionary-word match are genuinely very low
+        if (confidence > 0 && confidence < 52 && dictRatio < 0.35) {
           setLowConfidenceDraft({
             confidence,
             text: cleanText,
@@ -169,8 +169,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         const firstLine = cleanText.split('\n')[0]?.trim() || 'स्कैन किया गया अध्याय';
         const title = firstLine.length > 36 ? `${firstLine.slice(0, 36)}...` : firstLine;
         onChapterReady(title, cleanText, sourceType);
-      } catch {
-        setOcrError('ऑफ़लाइन OCR में समस्या आई। कृपया दूसरी साफ़ फ़ोटो चुनें या टेक्स्ट पेस्ट करें।');
+      } catch (err) {
+        const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
+        setOcrError(
+          `फ़ोटो स्कैन नहीं हो सका${detail}। कृपया दूसरी साफ़ JPG/PNG फ़ोटो चुनें या टेक्स्ट पेस्ट करें।`
+        );
       } finally {
         setIsProcessing(false);
       }
@@ -180,13 +183,15 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
 
   useEffect(() => {
     if (selectedImage && pendingAutoScan && autoScanOnPhoto && !isProcessing) {
+      const detectedSource = lastSourceRef.current;
+      lastSourceRef.current = 'camera';
       onClearPendingAutoScan();
       setRotation(0);
       setCropTrim(DEFAULT_TRIM);
       setCropOpen(false);
       setLowConfidenceDraft(null);
       setSubTab('photo');
-      runOCRForImage(selectedImage, 0, preprocessMode, DEFAULT_TRIM, 'camera');
+      runOCRForImage(selectedImage, 0, preprocessMode, DEFAULT_TRIM, detectedSource);
     } else if (pendingAutoScan && !autoScanOnPhoto) {
       onClearPendingAutoScan();
     }
@@ -209,6 +214,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
     setCropTrim(DEFAULT_TRIM);
     setCropOpen(false);
     setSubTab('photo');
+    lastSourceRef.current = 'upload';
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -228,6 +234,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       setOcrError('');
       setLowConfidenceDraft(null);
       setSubTab('photo');
+      lastSourceRef.current = 'upload';
       onImageSelected(photoUrl, autoScanOnPhoto);
     }
   };
@@ -359,7 +366,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               </div>
 
               {/* WYSIWYG Preview with Crop Shading Overlay */}
-              <div className="flex h-[220px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
+              <div className="flex h-[220px] sm:h-[280px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
                 <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
                   <img
                     src={rotatedPreview || selectedImage}
@@ -370,10 +377,12 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         preprocessMode === 'adaptive'
                           ? 'grayscale(100%) contrast(130%)'
                           : preprocessMode === 'grayscale'
-                            ? 'grayscale(100%)'
-                            : 'none',
+                            ? 'grayscale(100%) contrast(112%)'
+                            : preprocessMode === 'invert'
+                              ? 'invert(100%) grayscale(100%) contrast(120%)'
+                              : 'none',
                     }}
-                    className="max-h-[200px] w-auto rounded-lg object-contain"
+                    className="max-h-[200px] sm:max-h-[260px] w-auto rounded-lg object-contain"
                   />
                   {hasCrop && (
                     <>
@@ -420,14 +429,38 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               {/* Preprocessing Mode Selector */}
               <div className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">
-                  स्कैन फ़िल्टर (साफ़ पहचान के लिए):
+                  स्कैन फ़िल्टर (किताब व वेबसाइट स्क्रीनशॉट दोनों के लिए):
                 </span>
-                <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1">
+                <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => setPreprocessMode('auto')}
+                    className={`rounded-lg py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                      preprocessMode === 'auto'
+                        ? 'bg-white text-blue-800 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    स्मार्ट ऑटो
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isProcessing}
+                    onClick={() => setPreprocessMode('grayscale')}
+                    className={`rounded-lg py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                      preprocessMode === 'grayscale'
+                        ? 'bg-white text-blue-800 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    साफ़ ग्रे
+                  </button>
                   <button
                     type="button"
                     disabled={isProcessing}
                     onClick={() => setPreprocessMode('adaptive')}
-                    className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                    className={`rounded-lg py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
                       preprocessMode === 'adaptive'
                         ? 'bg-white text-blue-800 shadow-xs'
                         : 'text-slate-600'
@@ -438,26 +471,14 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                   <button
                     type="button"
                     disabled={isProcessing}
-                    onClick={() => setPreprocessMode('grayscale')}
-                    className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
-                      preprocessMode === 'grayscale'
+                    onClick={() => setPreprocessMode('invert')}
+                    className={`rounded-lg py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                      preprocessMode === 'invert'
                         ? 'bg-white text-blue-800 shadow-xs'
                         : 'text-slate-600'
                     }`}
                   >
-                    हल्का ग्रे
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isProcessing}
-                    onClick={() => setPreprocessMode('original')}
-                    className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
-                      preprocessMode === 'original'
-                        ? 'bg-white text-blue-800 shadow-xs'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    मूल फ़ोटो
+                    डार्क फ़ोटो
                   </button>
                 </div>
               </div>

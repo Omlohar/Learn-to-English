@@ -9,6 +9,7 @@ interface LibraryAndVocabProps {
   onOpenChapter: (chapter: SavedChapter) => void;
   onDeleteChapter: (id: string) => void;
   onRemoveWord: (word: SavedWord) => void;
+  preferOnline?: boolean;
 }
 
 export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
@@ -17,8 +18,9 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
   onOpenChapter,
   onDeleteChapter,
   onRemoveWord,
+  preferOnline = false,
 }) => {
-  const { speakWord } = useOfflineSpeech();
+  const { speakWord } = useOfflineSpeech(preferOnline);
   const [tab, setTab] = useState<'chapters' | 'words'>('chapters');
   const [quizIndex, setQuizIndex] = useState(0);
   const [showAnswer, setShowAnswer] = useState(false);

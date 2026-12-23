@@ -34,14 +34,27 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
         if (streamRef.current) {
           streamRef.current.getTracks().forEach((t) => t.stop());
         }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: facingMode },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-          },
-          audio: false,
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: facingMode },
+              width: { ideal: 2560 },
+              height: { ideal: 1920 },
+              advanced: [{ focusMode: 'continuous' } as unknown as MediaTrackConstraintSet],
+            },
+            audio: false,
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: { ideal: facingMode },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+            },
+            audio: false,
+          });
+        }
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -96,6 +109,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   return (
@@ -115,7 +129,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
           </button>
         </div>
 
-        <div className="relative aspect-[4/3] w-full bg-slate-950">
+        <div className="relative aspect-[3/4] sm:aspect-[4/3] max-h-[60vh] w-full bg-slate-950">
           {errorMsg ? (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center">
               <Camera className="mb-3 h-10 w-10 text-slate-400" />
@@ -146,35 +160,35 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-800 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-4 py-3.5">
           <button
             type="button"
             onClick={() =>
               setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
             }
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
+            className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
           >
             <RefreshCw className="h-4 w-4" />
             कैमरा बदलें
           </button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => fileFallbackRef.current?.click()}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-600 whitespace-nowrap"
             >
               <Upload className="h-4 w-4" />
-              फ़ोन कैमरा / गैलरी
+              HD फ़ोन कैमरा
             </button>
             {!errorMsg && (
               <button
                 type="button"
                 onClick={handleTakeSnapshot}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-6 py-2 text-sm font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
               >
                 <Camera className="h-4 w-4" />
-                फ़ोटो क्लिक करें
+                यहीं क्लिक करें
               </button>
             )}
           </div>

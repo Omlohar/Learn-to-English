@@ -338,13 +338,25 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 
     ctx.font = '600 16px "Plus Jakarta Sans", system-ui, sans-serif';
     for (const pl of allPhotoLines) {
-      const w = ctx.measureText(pl.english).width + pl.tokens.length * 4 + 14;
+      const tokenWidths = pl.tokens.reduce(
+        (sum, span) => sum + ctx.measureText(span.token.raw).width + 4,
+        0
+      );
+      const gaps = Math.max(0, pl.tokens.length - 1) * (0.22 * 16);
+      const w = (tokenWidths + gaps) * 1.07 + 8;
       if (w > maxEnAt16) maxEnAt16 = w;
     }
 
     ctx.font = '500 16px "Noto Sans Devanagari", system-ui, sans-serif';
     for (const pl of allPhotoLines) {
-      const w = ctx.measureText(pl.pronunciation).width + pl.tokens.length * 2 + 12;
+      const tokenWidths = pl.tokens.reduce((sum, span) => {
+        const pMatch = span.token.raw.match(/([.,!?;:]+)$/);
+        const p = pMatch ? (pMatch[1] === '.' ? '।' : pMatch[1]) : '';
+        const text = span.token.pron ? `${span.token.pron}${p}` : span.token.raw;
+        return sum + ctx.measureText(text).width + 2;
+      }, 0);
+      const gaps = Math.max(0, pl.tokens.length - 1) * (0.24 * 16);
+      const w = (tokenWidths + gaps) * 1.07 + 8;
       if (w > maxPronAt16) maxPronAt16 = w;
     }
 
@@ -356,19 +368,25 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
       if (!boxWidth || boxWidth === lastAppliedWidth) return;
       lastAppliedWidth = boxWidth;
 
-      // Default full-width card: 28px horizontal card padding + 26px line number column + 8px safety buffer
-      const availFull = Math.max(180, boxWidth - 62);
-      // Line-by-line card also reserves ~82px for the right-side audio buttons
-      const availLine = Math.max(130, boxWidth - 138);
+      // Full-width card: 28px padding + 2px border + 20px line-no + 6px gap + 10px safety buffer
+      const availFull = Math.max(180, boxWidth - 66);
+      // Line-by-line card also reserves right-side audio buttons + inner padding
+      const availLine = Math.max(130, boxWidth - 144);
+
+      const isWide = boxWidth >= 560;
+      const maxEnFull = isWide ? 20 : 15;
+      const maxPronFull = isWide ? 19 : 15;
+      const maxEnLine = isWide ? 18 : 14;
+      const maxPronLine = isWide ? 17 : 13;
 
       const fitEnFull =
-        maxEnAt16 > 0 ? Math.min(15, Math.max(8, (availFull / maxEnAt16) * 16)) : 14;
+        maxEnAt16 > 0 ? Math.min(maxEnFull, Math.max(8, (availFull / maxEnAt16) * 16)) : 14;
       const fitPronFull =
-        maxPronAt16 > 0 ? Math.min(15, Math.max(8, (availFull / maxPronAt16) * 16)) : 14;
+        maxPronAt16 > 0 ? Math.min(maxPronFull, Math.max(8, (availFull / maxPronAt16) * 16)) : 14;
       const fitEnLine =
-        maxEnAt16 > 0 ? Math.min(14, Math.max(7.5, (availLine / maxEnAt16) * 16)) : 13;
+        maxEnAt16 > 0 ? Math.min(maxEnLine, Math.max(7.5, (availLine / maxEnAt16) * 16)) : 13;
       const fitPronLine =
-        maxPronAt16 > 0 ? Math.min(13, Math.max(7.5, (availLine / maxPronAt16) * 16)) : 12;
+        maxPronAt16 > 0 ? Math.min(maxPronLine, Math.max(7.5, (availLine / maxPronAt16) * 16)) : 12;
 
       el.style.setProperty('--pg-en-size', `${fitEnFull.toFixed(2)}px`);
       el.style.setProperty('--pg-pron-size', `${fitPronFull.toFixed(2)}px`);
@@ -684,7 +702,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           <div className="space-y-1 border-t border-slate-100 pt-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-semibold text-slate-600">सुनने की भाषा:</span>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 flex-1 max-w-[270px]">
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 flex-1 max-w-[270px] sm:max-w-[420px]">
                 {[
                   { id: 'both' as SpeechMode, label: '1 लाइन + हिंदी' },
                   { id: 'en' as SpeechMode, label: 'सिर्फ़ इंग्लिश' },
@@ -715,7 +733,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 <span className="text-[10px] font-semibold text-slate-600 whitespace-nowrap">
                   इंग्लिश आवाज़:
                 </span>
-                <div className="flex items-center gap-1.5 flex-1 max-w-[270px]">
+                <div className="flex items-center gap-1.5 flex-1 max-w-[270px] sm:max-w-[420px]">
                   <select
                     value={voiceName}
                     onChange={(e) => setVoiceName(e.target.value)}
@@ -752,7 +770,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 <span className="text-[10px] font-semibold text-slate-600 whitespace-nowrap">
                   हिंदी आवाज़:
                 </span>
-                <div className="flex items-center gap-1.5 flex-1 max-w-[270px]">
+                <div className="flex items-center gap-1.5 flex-1 max-w-[270px] sm:max-w-[420px]">
                   <select
                     value={hindiVoiceName}
                     onChange={(e) => setHindiVoiceName(e.target.value)}
