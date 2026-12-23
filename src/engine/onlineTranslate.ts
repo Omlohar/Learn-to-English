@@ -283,21 +283,38 @@ async function fetchMyMemoryTranslation(
       const primary = data?.responseData?.translatedText?.trim();
 
       if (isSingleWord && Array.isArray(data?.matches) && data.matches.length > 0) {
-        const exactMatch = data.matches
+        const cleanLower = clean.toLowerCase();
+        const validExact = data.matches
           .map((m) => ({
-            text: (m?.translation || '').trim(),
+            text: (m?.translation || '').replace(/[।.]+$/g, '').trim(),
             score: Number(m?.match) || 0,
             seg: (m?.segment || '').trim().toLowerCase(),
           }))
           .filter(
             (c) =>
-              c.seg === clean.toLowerCase() &&
+              c.seg === cleanLower &&
+              c.score >= 0.9 &&
               isValidTargetText(c.text, targetLang, clean) &&
               c.text.split(/\s+/).length <= 2
-          )
-          .sort((a, b) => b.score - a.score || a.text.length - b.text.length)[0];
-        if (exactMatch) {
-          return exactMatch.text;
+          );
+        if (validExact.length > 0) {
+          const counts = new Map<string, number>();
+          for (const c of validExact) {
+            const k = c.text.toLowerCase();
+            counts.set(k, (counts.get(k) || 0) + 1);
+          }
+          validExact.sort((a, b) => {
+            const countDiff =
+              (counts.get(b.text.toLowerCase()) || 0) -
+              (counts.get(a.text.toLowerCase()) || 0);
+            if (countDiff !== 0) return countDiff;
+            const aSingle = !/\s/.test(a.text) ? 1 : 0;
+            const bSingle = !/\s/.test(b.text) ? 1 : 0;
+            if (aSingle !== bSingle) return bSingle - aSingle;
+            if (b.score !== a.score) return b.score - a.score;
+            return a.text.length - b.text.length;
+          });
+          return validExact[0].text;
         }
       }
 
@@ -575,7 +592,7 @@ export async function translateSentencesOnline(
     const clean = normalizeSentenceKey(raw);
     if (!clean) continue;
     const cached = cache.get(clean);
-    if (cached && isValidTargetText(cached, targetLang)) {
+    if (cached && isValidTargetText(cached, targetLang, clean)) {
       result[clean] = cached;
     } else if (!missing.includes(clean)) {
       missing.push(clean);
@@ -637,7 +654,7 @@ export async function translateSentencesOnline(
         }))
       );
       for (const { src, translated } of settled) {
-        if (isValidTargetText(translated, targetLang)) {
+        if (isValidTargetText(translated, targetLang, src)) {
           cache.set(src, translated.trim());
           result[src] = translated.trim();
         }
