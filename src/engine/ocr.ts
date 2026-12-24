@@ -15,6 +15,28 @@ export interface PreprocessOptions {
   mode?: Exclude<PreprocessMode, 'auto'>;
   highContrast?: boolean;
   crop?: CropRegion;
+  /** Optional longest-edge cap for fast mobile recognition or script detection */
+  maxEdge?: number;
+}
+
+export class OCRCancelledError extends Error {
+  constructor() {
+    super('स्कैन रद्द किया गया।');
+    this.name = 'OCRCancelledError';
+  }
+}
+
+export function isOCRCancelledError(err: unknown): boolean {
+  return (
+    err instanceof OCRCancelledError ||
+    (err instanceof Error && (err.name === 'OCRCancelledError' || err.name === 'AbortError'))
+  );
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new OCRCancelledError();
+  }
 }
 
 /**
@@ -317,13 +339,15 @@ export async function preprocessImageForOCR(
       const srcW = Math.max(1, Math.round(cwNorm * rotCanvas.width));
       const srcH = Math.max(1, Math.round(chNorm * rotCanvas.height));
 
-      // Scale image so small book/website letters reach Tesseract's ~30-45px cap-height sweet spot
+      // Scale image so letters hit Tesseract's sweet spot without bloating mobile CPU time
       const longest = Math.max(srcW, srcH);
+      const maxEdge = options.maxEdge ?? 1800;
+      const minUpscaleTarget = Math.min(1500, maxEdge);
       let scale = 1;
-      if (longest < 1900) {
-        scale = Math.min(2.6, 2100 / longest);
-      } else if (longest > 2600) {
-        scale = 2600 / longest;
+      if (longest < minUpscaleTarget * 0.9 && !options.maxEdge) {
+        scale = Math.min(2.4, minUpscaleTarget / longest);
+      } else if (longest > maxEdge) {
+        scale = maxEdge / longest;
       }
 
       const targetW = Math.max(1, Math.round(srcW * scale));
@@ -561,14 +585,17 @@ export async function runSmartOfflineOCR(
     rotationDeg?: 0 | 90 | 180 | 270;
     mode?: PreprocessMode;
     crop?: CropRegion;
+    signal?: AbortSignal;
   } = {},
   onProgress?: (progress: number, statusLabel: string) => void
 ): Promise<SmartOCRResult> {
-  const { rotationDeg = 0, mode = 'auto', crop } = options;
+  const { rotationDeg = 0, mode = 'auto', crop, signal } = options;
+  throwIfAborted(signal);
   onProgress?.(5, 'फ़ोटो साफ़ और तेज़ किया जा रहा है...');
 
   const isAuto = mode === 'auto';
   const darkDetected = isAuto ? await isImagePredominantlyDark(imageSrc, crop) : false;
+  throwIfAborted(signal);
 
   const firstMode: Exclude<PreprocessMode, 'auto'> = isAuto
     ? darkDetected
@@ -581,9 +608,14 @@ export async function runSmartOfflineOCR(
     mode: firstMode,
     crop,
   });
+  throwIfAborted(signal);
 
   onProgress?.(10, 'ऑफ़लाइन OCR इंजन शुरू हो रहा है...');
   const { worker, blobWorkerUrl } = await createConfiguredWorker(onProgress);
+  const onAbort = () => {
+    void worker.terminate();
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
 
   const runPass = async (
     imgUrl: string,
@@ -682,8 +714,12 @@ export async function runSmartOfflineOCR(
       dictRatio: best.dictRatio,
       usedMode: best.usedMode,
     };
+  } catch (err) {
+    if (signal?.aborted) throw new OCRCancelledError();
+    throw err;
   } finally {
-    await worker.terminate();
+    signal?.removeEventListener('abort', onAbort);
+    await worker.terminate().catch(() => {});
     if (blobWorkerUrl) {
       URL.revokeObjectURL(blobWorkerUrl);
     }
@@ -838,7 +874,7 @@ export function splitIntoParagraphs(rawText: string): string[] {
 
 export function cleanMultilingualOCRText(rawText: string): string {
   if (!rawText) return '';
-  return rawText
+  let text = rawText
     .replace(/\r\n/g, '\n')
     .replace(/[_~^*©®™<>\\[\]{}]+/g, ' ')
     .split('\n')
@@ -846,6 +882,22 @@ export function cleanMultilingualOCRText(rawText: string): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+
+  // Remove spurious ASCII spaces between CJK characters (no regex lookbehind)
+  const cjkRange = '[\u3000-\u30FF\u4E00-\u9FFF\uFF00-\uFFEF]';
+  const cjkGapRe = new RegExp(`(${cjkRange})[ \\t]+(${cjkRange})`, 'g');
+  let prev = '';
+  while (prev !== text) {
+    prev = text;
+    text = text.replace(cjkGapRe, '$1$2');
+  }
+  // Remove stray spaces between CJK characters and common sentence punctuation
+  text = text
+    .replace(new RegExp(`(${cjkRange})[ \\t]+([!?.,:;'"“”‘’])`, 'g'), '$1$2')
+    .replace(new RegExp(`([“‘"'])[ \\t]+(${cjkRange})`, 'g'), '$1$2')
+    .replace(new RegExp(`([!?.,:;'"”’])[ \\t]+(${cjkRange})`, 'g'), '$1$2');
+
+  return text.trim();
 }
 
 export function splitIntoParagraphsForSource(rawText: string, sourceLang: import('./languages').SourceLangCode): string[] {
@@ -879,13 +931,43 @@ export interface AutoDetectOCRResult extends SmartOCRResult {
   detectedLang: import('./languages').SourceLangCode;
   detectionConfidence: 'high' | 'medium' | 'low';
   offlineFallbackUsed?: boolean;
+  needsManualLangChoice?: boolean;
   noticeHi?: string;
 }
 
-const REMOTE_TESSDATA_URL = 'https://tessdata.projectnaptha.com/4.0.0';
+const FAST_TESSDATA_BASE_URL = 'https://tessdata.projectnaptha.com/4.0.0_fast';
+const OSD_FALLBACK_URL =
+  'https://cdn.jsdelivr.net/npm/@tesseract.js-data/osd/4.0.0/osd.traineddata.gz';
+const LEGACY_CORE_CDN_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js-core@7.0.0';
+const TESSDATA_CACHE_NAME = 'padhoguide-tessdata-v1';
 
-function mapOsdScriptToFamily(scriptName: string): import('./languages').ScriptFamily {
-  const s = (scriptName || '').toLowerCase();
+const KNOWN_FAST_PACK_BYTES: Record<string, number> = {
+  osd: 4320130,
+  chi_sim: 1730011,
+  jpn: 1535471,
+  kor: 1114590,
+  ara: 725639,
+  fas: 311750,
+  rus: 1622027,
+  tha: 904637,
+  spa: 1137561,
+  fra: 609363,
+  deu: 854318,
+  por: 1009185,
+  ita: 1287268,
+  tur: 2031682,
+  ind: 611736,
+  vie: 422253,
+  san: 5714903,
+};
+
+function formatMB(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function mapOsdScriptToFamily(scriptName: string): import('./languages').ScriptFamily | null {
+  const s = (scriptName || '').toLowerCase().trim();
+  if (!s) return null;
   if (s.includes('devanagari')) return 'devanagari';
   if (s.includes('arabic')) return 'arabic';
   if (s.includes('cyrillic')) return 'cyrillic';
@@ -893,14 +975,206 @@ function mapOsdScriptToFamily(scriptName: string): import('./languages').ScriptF
   if (s.includes('han') || s.includes('chinese')) return 'han';
   if (s.includes('hangul') || s.includes('korean')) return 'korean';
   if (s.includes('thai')) return 'thai';
-  return 'latin';
+  if (s.includes('latin')) return 'latin';
+  return null;
+}
+
+function getFastPackUrls(tesseractLang: string): string[] {
+  const primary = `${FAST_TESSDATA_BASE_URL}/${tesseractLang}.traineddata.gz`;
+  if (tesseractLang === 'osd') {
+    return [primary, OSD_FALLBACK_URL];
+  }
+  return [primary];
+}
+
+/**
+ * Fetches a fast gzipped `.traineddata.gz` pack with permanent CacheStorage caching,
+ * real streaming byte progress (MB & %), idle stall protection, and instant AbortSignal cancellation.
+ */
+async function fetchTessdataWithProgress(
+  tesseractLang: string,
+  progressLabel: string,
+  progressStart: number,
+  progressEnd: number,
+  onProgress?: (progress: number, statusLabel: string) => void,
+  signal?: AbortSignal
+): Promise<Uint8Array> {
+  throwIfAborted(signal);
+  const urls = getFastPackUrls(tesseractLang);
+  const cacheKeyUrl = urls[0];
+
+  // 1) Instant hit from permanent browser CacheStorage
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(TESSDATA_CACHE_NAME);
+      const cached = await cache.match(cacheKeyUrl);
+      if (cached) {
+        const buf = await cached.arrayBuffer();
+        if (buf.byteLength > 1000) {
+          onProgress?.(progressEnd, `${progressLabel} (फ़ोन से तुरंत लोड हुआ)`);
+          return new Uint8Array(buf);
+        }
+      }
+    } catch {
+      // CacheStorage unavailable in restricted contexts — proceed to network
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error('इंटरनेट बंद है और यह भाषा पैक फ़ोन में सेव नहीं है।');
+  }
+
+  let lastError: Error | null = null;
+  for (const url of urls) {
+    throwIfAborted(signal);
+    const localController = new AbortController();
+    let stalled = false;
+    let idleTimer: number | null = null;
+
+    const resetIdleTimer = () => {
+      if (idleTimer !== null && typeof window !== 'undefined') {
+        window.clearTimeout(idleTimer);
+      }
+      if (typeof window !== 'undefined') {
+        idleTimer = window.setTimeout(() => {
+          stalled = true;
+          localController.abort();
+        }, 20000);
+      }
+    };
+
+    const onExternalAbort = () => localController.abort();
+    signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    try {
+      resetIdleTimer();
+      onProgress?.(progressStart, `${progressLabel}...`);
+      const res = await fetch(url, { signal: localController.signal });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const headerLen = Number(res.headers.get('content-length') || 0);
+      const expectedTotal = headerLen > 0 ? headerLen : KNOWN_FAST_PACK_BYTES[tesseractLang] || 0;
+
+      let bytes: Uint8Array;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let loaded = 0;
+        let lastUiUpdate = 0;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            chunks.push(value);
+            loaded += value.byteLength;
+            resetIdleTimer();
+
+            const now = Date.now();
+            if (now - lastUiUpdate > 120) {
+              lastUiUpdate = now;
+              const sizeMismatch = expectedTotal > 0 && loaded > expectedTotal * 1.05;
+              const frac =
+                expectedTotal > 0 && !sizeMismatch ? Math.min(0.99, loaded / expectedTotal) : 0.45;
+              const barPct = Math.round(progressStart + (progressEnd - progressStart) * frac);
+              const sizeLabel =
+                expectedTotal > 0 && !sizeMismatch
+                  ? `${formatMB(loaded)} / ${formatMB(expectedTotal)}`
+                  : formatMB(loaded);
+              onProgress?.(barPct, `${progressLabel}: ${sizeLabel}`);
+            }
+          }
+        }
+
+        bytes = new Uint8Array(loaded);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+      } else {
+        const buf = await res.arrayBuffer();
+        bytes = new Uint8Array(buf);
+      }
+
+      if (bytes.byteLength < 1000) {
+        throw new Error('Incomplete language pack');
+      }
+
+      // Persist permanently for instant offline reuse next time
+      if (typeof caches !== 'undefined') {
+        try {
+          const cache = await caches.open(TESSDATA_CACHE_NAME);
+          await cache.put(
+            cacheKeyUrl,
+            new Response(bytes.slice(), {
+              status: 200,
+              headers: { 'Content-Type': 'application/gzip' },
+            })
+          );
+        } catch {
+          // ignore quota errors
+        }
+      }
+
+      onProgress?.(progressEnd, `${progressLabel} तैयार!`);
+      return bytes;
+    } catch (err) {
+      if (signal?.aborted) {
+        throw new OCRCancelledError();
+      }
+      lastError = stalled
+        ? new Error('इंटरनेट बहुत धीमा है — डाउनलोड रुक गया।')
+        : err instanceof Error
+          ? err
+          : new Error('Download failed');
+    } finally {
+      if (idleTimer !== null && typeof window !== 'undefined') {
+        window.clearTimeout(idleTimer);
+      }
+      signal?.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
+  throw lastError || new Error('Language pack download failed');
 }
 
 async function createRemoteLangWorker(
   tesseractLang: string,
-  onProgress?: (progress: number, statusLabel: string) => void,
-  progressLabel = 'भाषा OCR डेटा लोड हो रहा है...'
+  opts: {
+    oem?: OEM;
+    legacyCore?: boolean;
+    progressLabel: string;
+    progressStart: number;
+    progressEnd: number;
+    onProgress?: (progress: number, statusLabel: string) => void;
+    signal?: AbortSignal;
+    recognizeBasePct?: number;
+  }
 ) {
+  const {
+    oem = OEM.LSTM_ONLY,
+    legacyCore = false,
+    progressLabel,
+    progressStart,
+    progressEnd,
+    onProgress,
+    signal,
+    recognizeBasePct = 50,
+  } = opts;
+
+  const packBytes = await fetchTessdataWithProgress(
+    tesseractLang,
+    progressLabel,
+    progressStart,
+    progressEnd,
+    onProgress,
+    signal
+  );
+  throwIfAborted(signal);
+
   const baseHref =
     typeof document !== 'undefined' && document.baseURI
       ? document.baseURI
@@ -908,53 +1182,158 @@ async function createRemoteLangWorker(
   const embeddedBundle =
     typeof window !== 'undefined' ? window.__OFFLINE_OCR_BUNDLE__ : undefined;
 
-  let blobWorkerUrl: string | null = null;
-  let workerPath = new URL('ocr/worker.min.js', baseHref).href;
-  let corePath = new URL('ocr/core', baseHref).href;
+  const langBlobUrl = URL.createObjectURL(
+    new Blob([packBytes.slice()], { type: 'application/gzip' })
+  );
+  const workerScriptUrl = new URL('ocr/worker.min.js', baseHref).href;
+  const corePath = legacyCore
+    ? LEGACY_CORE_CDN_URL
+    : embeddedBundle
+      ? 'https://offline.local/core'
+      : new URL('ocr/core', baseHref).href;
+  const langFileName = `${tesseractLang}.traineddata.gz`;
 
-  if (embeddedBundle) {
-    const workerBlob = new Blob(
-      [embeddedBundle.coreCode, '\n', embeddedBundle.workerCode],
-      { type: 'application/javascript' }
-    );
-    blobWorkerUrl = URL.createObjectURL(workerBlob);
-    workerPath = blobWorkerUrl;
-    corePath = 'https://offline.local/core';
-  }
-
-  const worker = await createWorker(tesseractLang, OEM.LSTM_ONLY, {
-    workerPath,
-    corePath,
-    langPath: REMOTE_TESSDATA_URL,
-    cacheMethod: 'write',
-    workerBlobURL: false,
-    gzip: false,
-    logger: (msg: { status?: string; progress?: number }) => {
-      if (msg.status === 'recognizing text') {
-        const pct = Math.min(96, Math.max(30, Math.round((msg.progress || 0) * 100)));
-        onProgress?.(pct, `फ़ोटो पढ़ी जा रही है... ${pct}%`);
-      } else if (msg.status === 'loading language traineddata') {
-        onProgress?.(18, progressLabel);
+  // 3-layer fetch shim: CacheStorage (permanent) -> zero-copy Blob URL -> direct fast CDN URL
+  const cacheKeyUrl = getFastPackUrls(tesseractLang)[0];
+  const fetchShim = `(function(){
+    var targetFile = ${JSON.stringify(langFileName)};
+    var langBlob = ${JSON.stringify(langBlobUrl)};
+    var cacheName = ${JSON.stringify(TESSDATA_CACHE_NAME)};
+    var cacheUrl = ${JSON.stringify(cacheKeyUrl)};
+    var origFetch = self.fetch ? self.fetch.bind(self) : null;
+    self.fetch = function(input, init) {
+      var url = typeof input === 'string' ? input : (input && input.url) || '';
+      if (url.indexOf(targetFile) !== -1 && origFetch) {
+        var tryBlob = function() {
+          return origFetch(langBlob).catch(function() { return origFetch(cacheUrl); });
+        };
+        if (typeof self.caches !== 'undefined') {
+          return self.caches.open(cacheName)
+            .then(function(c) { return c.match(cacheUrl); })
+            .then(function(r) { return r || tryBlob(); })
+            .catch(tryBlob);
+        }
+        return tryBlob();
       }
-    },
-  });
-  return { worker, blobWorkerUrl };
+      if (origFetch) return origFetch(input, init);
+      return Promise.reject(new Error('Fetch unavailable'));
+    };
+  })();`;
+
+  const workerParts: BlobPart[] =
+    embeddedBundle && !legacyCore
+      ? [fetchShim, '\n', embeddedBundle.coreCode, '\n', embeddedBundle.workerCode]
+      : [fetchShim, '\nimportScripts(', JSON.stringify(workerScriptUrl), ');'];
+
+  const blobWorkerUrl = URL.createObjectURL(
+    new Blob(workerParts, { type: 'application/javascript' })
+  );
+
+  let workerError: unknown = null;
+  let initTimer: number | null = null;
+  try {
+    if (legacyCore) {
+      onProgress?.(progressEnd, 'ऑटो लिपि पहचान इंजन तैयार हो रहा है...');
+    }
+    const initTimeoutMs = legacyCore ? 28000 : 18000;
+    const workerPromise = createWorker(tesseractLang, oem, {
+      workerPath: blobWorkerUrl,
+      corePath,
+      langPath: 'https://padhoguide.local/lang',
+      cacheMethod: 'none',
+      workerBlobURL: false,
+      gzip: true,
+      legacyCore,
+      legacyLang: legacyCore,
+      errorHandler: (err) => {
+        workerError = err;
+      },
+      logger: (msg: { status?: string; progress?: number }) => {
+        if (msg.status === 'recognizing text') {
+          const span = 96 - recognizeBasePct;
+          const pct = Math.min(96, Math.round(recognizeBasePct + (msg.progress || 0) * span));
+          onProgress?.(pct, `फ़ोटो पढ़ी जा रही है... ${pct}%`);
+        }
+      },
+    });
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      if (typeof window !== 'undefined') {
+        initTimer = window.setTimeout(
+          () => reject(new Error('OCR इंजन शुरू होने में बहुत समय लग रहा है।')),
+          initTimeoutMs
+        );
+      }
+    });
+    const worker = await Promise.race([workerPromise, timeoutPromise]);
+    if (initTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(initTimer);
+      initTimer = null;
+    }
+
+    if (signal?.aborted) {
+      await worker.terminate().catch(() => {});
+      throw new OCRCancelledError();
+    }
+    if (workerError) {
+      await worker.terminate().catch(() => {});
+      throw new Error(String(workerError));
+    }
+
+    const cleanup = async () => {
+      await worker.terminate().catch(() => {});
+      URL.revokeObjectURL(blobWorkerUrl);
+      URL.revokeObjectURL(langBlobUrl);
+    };
+
+    return { worker, cleanup };
+  } catch (err) {
+    if (initTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(initTimer);
+    }
+    URL.revokeObjectURL(blobWorkerUrl);
+    URL.revokeObjectURL(langBlobUrl);
+    if (signal?.aborted) throw new OCRCancelledError();
+    throw err;
+  }
+}
+
+function defaultLangForScript(
+  family: import('./languages').ScriptFamily
+): import('./languages').SourceLangCode {
+  switch (family) {
+    case 'devanagari':
+      return 'sa';
+    case 'arabic':
+      return 'ar';
+    case 'cyrillic':
+      return 'ru';
+    case 'japanese':
+      return 'ja';
+    case 'han':
+      return 'zh-CN';
+    case 'korean':
+      return 'ko';
+    case 'thai':
+      return 'th';
+    default:
+      return 'en';
+  }
 }
 
 /**
- * Smart multi-language OCR with automatic script & language detection:
- * - If sourceSelection === 'en': runs the fast 100% offline bundled English OCR.
- * - If sourceSelection === 'auto':
- *   1) When online, probes script via Tesseract OSD (`osd.traineddata`, cached after first use).
- *   2) Runs matching script OCR (`eng` offline bundle for Latin, CDN-cached pack for Devanagari/Arabic/Cyrillic/CJK/Korean/Thai).
- *   3) Detects exact language from extracted text (+ optional online `sl=auto` confirmation).
- * - If sourceSelection is a specific non-English language: uses its Tesseract pack when online.
+ * Smart multi-language OCR with fast gzipped packs (`4.0.0_fast`), working legacy OSD
+ * auto-detection, live MB progress, permanent CacheStorage reuse, and instant cancel support.
  */
 export async function runSmartMultilingualOCR(
   imageSrc: string,
   sourceSelection: import('./languages').SourceLangSelection,
   onProgress?: (progress: number, statusLabel: string) => void,
-  options: { rotationDeg?: 0 | 90 | 180 | 270; mode?: PreprocessMode; crop?: CropRegion } = {}
+  options: {
+    rotationDeg?: 0 | 90 | 180 | 270;
+    mode?: PreprocessMode;
+    crop?: CropRegion;
+    signal?: AbortSignal;
+  } = {}
 ): Promise<AutoDetectOCRResult> {
   const { getSourceLanguage } = await import('./languages');
   const {
@@ -963,11 +1342,25 @@ export async function runSmartMultilingualOCR(
     getTesseractLangForScript,
   } = await import('./sourceDetect');
 
+  const { rotationDeg = 0, crop, mode: requestedMode = 'auto', signal } = options;
+  throwIfAborted(signal);
+
   const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+  // Monotonic progress guard so multi-pass retries never jump the progress bar backwards
+  let highWaterPct = 0;
+  const reportProgress = (pct: number, label: string) => {
+    const safePct = Math.max(highWaterPct, Math.min(100, pct));
+    highWaterPct = safePct;
+    onProgress?.(safePct, label);
+  };
 
   // Fast path: explicit English -> 100% offline bundled engine
   if (sourceSelection === 'en') {
-    const res = await runSmartOfflineOCR(imageSrc, options, onProgress);
+    const res = await runSmartOfflineOCR(
+      imageSrc,
+      { rotationDeg, mode: requestedMode, crop, signal },
+      reportProgress
+    );
     return {
       ...res,
       detectedLang: 'en',
@@ -975,217 +1368,353 @@ export async function runSmartMultilingualOCR(
     };
   }
 
-  // Offline guard for non-English / auto-detect
-  if (!isOnlineNow) {
-    const res = await runSmartOfflineOCR(imageSrc, options, onProgress);
-    const localDet = detectLanguageFromText(res.text);
-    return {
-      ...res,
-      detectedLang: sourceSelection === 'auto' ? localDet.lang : sourceSelection,
-      detectionConfidence: sourceSelection === 'auto' ? localDet.confidence : 'medium',
-      offlineFallbackUsed: true,
-      noticeHi:
-        'इंटरनेट बंद है — इसलिए फ़ोटो ऑफ़लाइन इंग्लिश OCR से स्कैन हुई। दूसरी भाषाओं की फ़ोटो के लिए पहली बार नेट चालू रखें।',
-    };
-  }
-
-  const rotationDeg = options.rotationDeg ?? 0;
-  const crop = options.crop;
-  const requestedMode = options.mode ?? 'auto';
   const darkDetected =
     requestedMode === 'auto' ? await isImagePredominantlyDark(imageSrc, crop) : false;
+  throwIfAborted(signal);
   const activeMode: Exclude<PreprocessMode, 'auto'> =
     requestedMode === 'auto' ? (darkDetected ? 'invert' : 'grayscale') : requestedMode;
 
-  onProgress?.(6, 'फ़ोटो साफ़ की जा रही है...');
+  reportProgress(4, 'फ़ोटो साफ़ की जा रही है...');
   const processed = await preprocessImageForOCR(imageSrc, {
     rotationDeg,
     mode: activeMode,
     crop,
   });
+  throwIfAborted(signal);
 
-  // Explicit non-English language selected
+  // Explicit non-English language selected (skips OSD completely — fastest path!)
   if (sourceSelection !== 'auto') {
     const srcInfo = getSourceLanguage(sourceSelection);
-    onProgress?.(12, `${srcInfo.labelHi} OCR पैक तैयार हो रहा है...`);
-    let blobUrl: string | null = null;
+    let cleanupFn: (() => Promise<void>) | null = null;
     try {
-      const { worker, blobWorkerUrl } = await createRemoteLangWorker(
-        srcInfo.tesseractLang,
-        onProgress,
-        `${srcInfo.labelHi} OCR डेटा पहली बार डाउनलोड हो रहा है...`
-      );
-      blobUrl = blobWorkerUrl;
+      const { worker, cleanup } = await createRemoteLangWorker(srcInfo.tesseractLang, {
+        oem: OEM.LSTM_ONLY,
+        legacyCore: false,
+        progressLabel: `${srcInfo.labelHi} OCR पैक`,
+        progressStart: 8,
+        progressEnd: 46,
+        recognizeBasePct: 48,
+        onProgress: reportProgress,
+        signal,
+      });
+      cleanupFn = cleanup;
+      const onAbort = () => {
+        void cleanup();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       try {
         await worker.setParameters({
           tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
           user_defined_dpi: '300',
         });
         const ocr = await worker.recognize(processed);
-        const cleaned = cleanMultilingualOCRText(ocr.data.text || '');
-        const conf = Math.round(ocr.data.confidence || 0);
+        throwIfAborted(signal);
+        let cleaned = cleanMultilingualOCRText(ocr.data.text || '');
+        let conf = Math.round(ocr.data.confidence || 0);
+        let usedMode: Exclude<PreprocessMode, 'auto'> = activeMode;
+
+        // Colored text on bright paper (e.g., green Chinese storybook text) often reads sharper in original color
+        if ((!cleaned || conf < 89) && requestedMode === 'auto') {
+          reportProgress(82, 'बेहतर स्पष्टता के लिए कलर जांच...');
+          const colorImg = await preprocessImageForOCR(imageSrc, {
+            rotationDeg,
+            mode: 'original',
+            crop,
+          });
+          throwIfAborted(signal);
+          const colorOcr = await worker.recognize(colorImg);
+          const colorCleaned = cleanMultilingualOCRText(colorOcr.data.text || '');
+          const colorConf = Math.round(colorOcr.data.confidence || 0);
+          if (colorCleaned.length >= 2 && colorConf >= conf) {
+            cleaned = colorCleaned;
+            conf = colorConf;
+            usedMode = 'original';
+          }
+        }
+
         onProgress?.(100, 'पहचान पूरी हुई!');
         return {
           text: cleaned,
           confidence: conf,
           dictRatio: conf >= 70 ? 0.8 : 0.5,
-          usedMode: activeMode,
+          usedMode,
           detectedLang: sourceSelection,
           detectionConfidence: 'high',
         };
       } finally {
-        await worker.terminate();
-        if (blobUrl) URL.revokeObjectURL(blobUrl);
+        signal?.removeEventListener('abort', onAbort);
+        await cleanupFn();
+        cleanupFn = null;
       }
-    } catch {
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
-      const fallback = await runSmartOfflineOCR(imageSrc, options, onProgress);
-      return {
-        ...fallback,
-        detectedLang: sourceSelection,
-        detectionConfidence: 'low',
-        offlineFallbackUsed: true,
-        noticeHi: `${srcInfo.labelHi} OCR पैक डाउनलोड नहीं हो पाया। इंटरनेट जाँचें या टेक्स्ट पेस्ट करें।`,
-      };
+    } catch (err) {
+      if (cleanupFn) await cleanupFn();
+      if (isOCRCancelledError(err) || signal?.aborted) {
+        throw new OCRCancelledError();
+      }
+      if (!isOnlineNow) {
+        const fallback = await runSmartOfflineOCR(
+          imageSrc,
+          { rotationDeg, mode: requestedMode, crop, signal },
+          onProgress
+        );
+        return {
+          ...fallback,
+          detectedLang: sourceSelection,
+          detectionConfidence: 'low',
+          offlineFallbackUsed: true,
+          needsManualLangChoice: true,
+          noticeHi: `इंटरनेट बंद है और ${srcInfo.labelHi} पैक फ़ोन में सेव नहीं है। पहली बार नेट चालू करके "${srcInfo.labelHi}" से स्कैन करें।`,
+        };
+      }
+      throw new Error(
+        `${srcInfo.labelHi} OCR पैक डाउनलोड नहीं हो पाया${err instanceof Error && err.message ? ` (${err.message})` : ''}।`
+      );
     }
   }
 
-  // AUTO-DETECT mode: Step 1 -> detect script family via Tesseract OSD
-  let detectedFamily: import('./languages').ScriptFamily = 'latin';
-  let osdBlobUrl: string | null = null;
+  // AUTO-DETECT mode: Step 1 -> fast legacy OSD script detection (uses small 1000px image!)
+  let detectedFamily: import('./languages').ScriptFamily | null = null;
+  let osdErrorMsg = '';
   try {
-    onProgress?.(10, 'फ़ोटो की भाषा/लिपि अपने आप पहचानी जा रही है...');
-    const { worker: osdWorker, blobWorkerUrl } = await createRemoteLangWorker(
-      'osd',
-      onProgress,
-      'ऑटो भाषा पहचान पैक लोड हो रहा है...'
-    );
-    osdBlobUrl = blobWorkerUrl;
+    const osdImage = await preprocessImageForOCR(imageSrc, {
+      rotationDeg,
+      mode: activeMode,
+      crop,
+      maxEdge: 1000,
+    });
+    throwIfAborted(signal);
+    const { worker: osdWorker, cleanup: osdCleanup } = await createRemoteLangWorker('osd', {
+      oem: OEM.TESSERACT_ONLY,
+      legacyCore: true,
+      progressLabel: 'ऑटो भाषा पहचान पैक',
+      progressStart: 6,
+      progressEnd: 32,
+      onProgress: reportProgress,
+      signal,
+    });
+    const onOsdAbort = () => {
+      void osdCleanup();
+    };
+    signal?.addEventListener('abort', onOsdAbort, { once: true });
+    let detectTimer: number | null = null;
     try {
-      const osdRes = await osdWorker.detect(processed);
+      reportProgress(34, 'फ़ोटो की लिपि पहचानी जा रही है...');
+      const detectPromise = osdWorker.detect(osdImage);
+      const detectTimeout = new Promise<never>((_, reject) => {
+        if (typeof window !== 'undefined') {
+          detectTimer = window.setTimeout(() => reject(new Error('लिपि पहचान समय-सीमा पार।')), 12000);
+        }
+      });
+      const osdRes = await Promise.race([detectPromise, detectTimeout]);
+      throwIfAborted(signal);
       if (osdRes?.data?.script) {
         detectedFamily = mapOsdScriptToFamily(osdRes.data.script);
       }
     } finally {
-      await osdWorker.terminate();
-      if (osdBlobUrl) URL.revokeObjectURL(osdBlobUrl);
+      if (detectTimer !== null && typeof window !== 'undefined') {
+        window.clearTimeout(detectTimer);
+      }
+      signal?.removeEventListener('abort', onOsdAbort);
+      await osdCleanup();
     }
-  } catch {
-    if (osdBlobUrl) URL.revokeObjectURL(osdBlobUrl);
-    detectedFamily = 'latin';
+  } catch (err) {
+    if (isOCRCancelledError(err) || signal?.aborted) {
+      throw new OCRCancelledError();
+    }
+    osdErrorMsg = err instanceof Error ? err.message : '';
+    detectedFamily = null;
   }
 
-  // Step 2 -> If Latin, run fast bundled English OCR first (also handles es/fr/de/pt/it/tr/id/vi well for language ID!)
-  if (detectedFamily === 'latin') {
-    const enRes = await runSmartOfflineOCR(imageSrc, options, onProgress);
-    const localDet = detectLanguageFromText(enRes.text);
-    const onlineDet = await detectLanguageOnline(enRes.text);
-    const finalLang = onlineDet || localDet.lang;
+  // Step 2 -> If OSD confidently detected a non-Latin script (Han/Chinese, Devanagari, Arabic, Cyrillic, Japanese, Korean, Thai)
+  if (detectedFamily && detectedFamily !== 'latin') {
+    const tessLang = getTesseractLangForScript(detectedFamily);
+    const fallbackLang = defaultLangForScript(detectedFamily);
+    const packLabel =
+      detectedFamily === 'han'
+        ? 'चीनी OCR पैक'
+        : detectedFamily === 'japanese'
+          ? 'जापानी OCR पैक'
+          : detectedFamily === 'devanagari'
+            ? 'संस्कृत OCR पैक'
+            : detectedFamily === 'korean'
+              ? 'कोरियाई OCR पैक'
+              : detectedFamily === 'thai'
+                ? 'थाई OCR पैक'
+                : detectedFamily === 'cyrillic'
+                  ? 'रूसी OCR पैक'
+                  : 'अरबी OCR पैक';
 
-    // If a non-English Latin language with diacritics was detected, re-run with its native Tesseract pack for sharper accents
-    if (finalLang !== 'en' && getSourceLanguage(finalLang).scriptFamily === 'latin') {
-      const langInfo = getSourceLanguage(finalLang);
-      let langBlobUrl: string | null = null;
+    let cleanupFn: (() => Promise<void>) | null = null;
+    try {
+      const { worker, cleanup } = await createRemoteLangWorker(tessLang, {
+        oem: OEM.LSTM_ONLY,
+        legacyCore: false,
+        progressLabel: packLabel,
+        progressStart: 38,
+        progressEnd: 62,
+        recognizeBasePct: 64,
+        onProgress: reportProgress,
+        signal,
+      });
+      cleanupFn = cleanup;
+      const onAbort = () => {
+        void cleanup();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
       try {
-        onProgress?.(55, `${langInfo.labelHi} भाषा पहचानी गई — साफ़ दोबारा स्कैन...`);
-        const { worker, blobWorkerUrl } = await createRemoteLangWorker(
-          langInfo.tesseractLang,
-          onProgress,
-          `${langInfo.labelHi} अक्षर पैक लोड हो रहा है...`
-        );
-        langBlobUrl = blobWorkerUrl;
-        try {
-          await worker.setParameters({
-            tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
-            user_defined_dpi: '300',
-          });
-          const refined = await worker.recognize(processed);
-          const cleaned = cleanMultilingualOCRText(refined.data.text || '');
-          if (cleaned.length >= Math.max(3, Math.floor(enRes.text.length * 0.6))) {
-            onProgress?.(100, 'पहचान पूरी हुई!');
-            return {
-              text: cleaned,
-              confidence: Math.round(refined.data.confidence || enRes.confidence),
-              dictRatio: 0.85,
-              usedMode: activeMode,
-              detectedLang: finalLang,
-              detectionConfidence: onlineDet ? 'high' : localDet.confidence,
-            };
-          }
-        } finally {
-          await worker.terminate();
-          if (langBlobUrl) URL.revokeObjectURL(langBlobUrl);
-        }
-      } catch {
-        if (langBlobUrl) URL.revokeObjectURL(langBlobUrl);
-      }
-    }
+        await worker.setParameters({
+          tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
+          user_defined_dpi: '300',
+        });
+        const ocr = await worker.recognize(processed);
+        throwIfAborted(signal);
+        let cleaned = cleanMultilingualOCRText(ocr.data.text || '');
+        let conf = Math.round(ocr.data.confidence || 0);
+        let usedMode: Exclude<PreprocessMode, 'auto'> = activeMode;
 
+        // Retry original color if text is colored on bright paper and stretched gray was weak
+        if ((!cleaned || conf < 89) && requestedMode === 'auto') {
+          reportProgress(84, 'बेहतर स्पष्टता के लिए कलर जांच...');
+          const colorImg = await preprocessImageForOCR(imageSrc, {
+            rotationDeg,
+            mode: 'original',
+            crop,
+          });
+          throwIfAborted(signal);
+          const colorOcr = await worker.recognize(colorImg);
+          const colorCleaned = cleanMultilingualOCRText(colorOcr.data.text || '');
+          const colorConf = Math.round(colorOcr.data.confidence || 0);
+          if (colorCleaned.length >= 2 && colorConf >= conf) {
+            cleaned = colorCleaned;
+            conf = colorConf;
+            usedMode = 'original';
+          }
+        }
+
+        const localDet = detectLanguageFromText(cleaned);
+        // Only call online detection when script is ambiguous (Arabic vs Persian, Devanagari confirmation)
+        let finalLang = localDet.lang || fallbackLang;
+        let onlineConfirmed = false;
+        if (isOnlineNow && (detectedFamily === 'arabic' || detectedFamily === 'devanagari')) {
+          const onlineDet = await detectLanguageOnline(cleaned, signal);
+          if (onlineDet) {
+            finalLang = onlineDet;
+            onlineConfirmed = true;
+          }
+        }
+
+        onProgress?.(100, 'पहचान पूरी हुई!');
+        return {
+          text: cleaned,
+          confidence: conf,
+          dictRatio: conf >= 65 ? 0.8 : 0.5,
+          usedMode,
+          detectedLang: finalLang,
+          detectionConfidence: onlineConfirmed ? 'high' : localDet.confidence,
+        };
+      } finally {
+        signal?.removeEventListener('abort', onAbort);
+        await cleanupFn();
+        cleanupFn = null;
+      }
+    } catch (err) {
+      if (cleanupFn) await cleanupFn();
+      if (isOCRCancelledError(err) || signal?.aborted) {
+        throw new OCRCancelledError();
+      }
+      throw new Error(
+        `${packLabel} डाउनलोड नहीं हो पाया${err instanceof Error && err.message ? ` (${err.message})` : ''}। नीचे से सीधी भाषा चुनकर फिर कोशिश करें।`
+      );
+    }
+  }
+
+  // Step 3 -> OSD detected Latin OR OSD failed/was inconclusive: run fast offline English OCR
+  reportProgress(40, 'अक्षर पढ़े जा रहे हैं...');
+  const enRes = await runSmartOfflineOCR(
+    imageSrc,
+    { rotationDeg, mode: requestedMode, crop, signal },
+    (pct, label) => {
+      const scaled = Math.min(92, Math.max(40, Math.round(40 + pct * 0.5)));
+      reportProgress(scaled, label);
+    }
+  );
+  throwIfAborted(signal);
+
+  const localDet = detectLanguageFromText(enRes.text);
+  // If OSD failed OR English OCR produced obvious non-English gibberish (e.g., Chinese/Sanskrit/Arabic misread as Latin),
+  // NEVER silently pretend it's English — offer instant 1-tap direct language choice!
+  const looksNonLatinGarbage =
+    (detectedFamily === null &&
+      (enRes.text.trim().length < 6 || (enRes.confidence < 62 && enRes.dictRatio < 0.28))) ||
+    (enRes.text.trim().length >= 2 && enRes.confidence < 50 && enRes.dictRatio < 0.15);
+
+  if (looksNonLatinGarbage) {
     return {
       ...enRes,
-      detectedLang: finalLang,
-      detectionConfidence: onlineDet ? 'high' : localDet.confidence,
+      detectedLang: 'en',
+      detectionConfidence: 'low',
+      offlineFallbackUsed: true,
+      needsManualLangChoice: true,
+      noticeHi: osdErrorMsg
+        ? `ऑटो भाषा पहचान पैक लोड नहीं हो पाया (${osdErrorMsg})। नीचे से भाषा चुनें — बिना इंतज़ार के सीधा तेज़ स्कैन होगा।`
+        : 'भाषा अपने आप साफ़ नहीं पहचानी जा सकी। नीचे से सही भाषा (जैसे चीनी या संस्कृत) चुनकर दोबारा स्कैन करें।',
     };
   }
 
-  // Non-Latin script detected (Devanagari/Sanskrit, Arabic/Persian, Cyrillic/Russian, Chinese, Japanese, Korean, Thai)
-  const tessLang = getTesseractLangForScript(detectedFamily);
-  let scriptBlobUrl: string | null = null;
-  try {
-    onProgress?.(25, 'सही लिपि पहचानी गई — फ़ोटो पढ़ी जा रही है...');
-    const { worker, blobWorkerUrl } = await createRemoteLangWorker(
-      tessLang,
-      onProgress,
-      'उस भाषा का OCR पैक लोड हो रहा है...'
-    );
-    scriptBlobUrl = blobWorkerUrl;
+  const onlineDet = isOnlineNow ? await detectLanguageOnline(enRes.text, signal) : null;
+  const finalLang = onlineDet || localDet.lang;
+
+  // If a non-English Latin language with diacritics was detected, refine with its fast native pack
+  if (finalLang !== 'en' && getSourceLanguage(finalLang).scriptFamily === 'latin' && isOnlineNow) {
+    const langInfo = getSourceLanguage(finalLang);
+    let cleanupFn: (() => Promise<void>) | null = null;
     try {
-      await worker.setParameters({
-        tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
-        user_defined_dpi: '300',
+      const { worker, cleanup } = await createRemoteLangWorker(langInfo.tesseractLang, {
+        oem: OEM.LSTM_ONLY,
+        legacyCore: false,
+        progressLabel: `${langInfo.labelHi} अक्षर पैक`,
+        progressStart: 70,
+        progressEnd: 85,
+        recognizeBasePct: 86,
+        onProgress,
+        signal,
       });
-      const ocr = await worker.recognize(processed);
-      const cleaned = cleanMultilingualOCRText(ocr.data.text || '');
-      const localDet = detectLanguageFromText(cleaned);
-      const onlineDet = await detectLanguageOnline(cleaned);
-      const finalLang = onlineDet || localDet.lang;
-      const conf = Math.round(ocr.data.confidence || 0);
-      onProgress?.(100, 'पहचान पूरी हुई!');
-      return {
-        text: cleaned,
-        confidence: conf,
-        dictRatio: conf >= 65 ? 0.8 : 0.5,
-        usedMode: activeMode,
-        detectedLang: finalLang,
-        detectionConfidence: onlineDet ? 'high' : localDet.confidence,
-      };
-    } finally {
-      await worker.terminate();
-      if (scriptBlobUrl) URL.revokeObjectURL(scriptBlobUrl);
+      cleanupFn = cleanup;
+      try {
+        await worker.setParameters({
+          tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
+          user_defined_dpi: '300',
+        });
+        const refined = await worker.recognize(processed);
+        throwIfAborted(signal);
+        const cleaned = cleanMultilingualOCRText(refined.data.text || '');
+        if (cleaned.length >= Math.max(3, Math.floor(enRes.text.length * 0.6))) {
+          onProgress?.(100, 'पहचान पूरी हुई!');
+          return {
+            text: cleaned,
+            confidence: Math.round(refined.data.confidence || enRes.confidence),
+            dictRatio: 0.85,
+            usedMode: activeMode,
+            detectedLang: finalLang,
+            detectionConfidence: onlineDet ? 'high' : localDet.confidence,
+          };
+        }
+      } finally {
+        await cleanupFn();
+        cleanupFn = null;
+      }
+    } catch (err) {
+      if (cleanupFn) await cleanupFn();
+      if (isOCRCancelledError(err) || signal?.aborted) {
+        throw new OCRCancelledError();
+      }
     }
-  } catch {
-    if (scriptBlobUrl) URL.revokeObjectURL(scriptBlobUrl);
-    const fallback = await runSmartOfflineOCR(imageSrc, options, onProgress);
-    const fallbackLang =
-      detectedFamily === 'devanagari'
-        ? 'sa'
-        : detectedFamily === 'arabic'
-          ? 'ar'
-          : detectedFamily === 'cyrillic'
-            ? 'ru'
-            : detectedFamily === 'japanese'
-              ? 'ja'
-              : detectedFamily === 'han'
-                ? 'zh-CN'
-                : detectedFamily === 'korean'
-                  ? 'ko'
-                  : 'th';
-    return {
-      ...fallback,
-      detectedLang: fallbackLang,
-      detectionConfidence: 'low',
-      offlineFallbackUsed: true,
-      noticeHi: 'उस लिपि का OCR पैक डाउनलोड नहीं हो पाया — कृपया इंटरनेट जाँचें या टेक्स्ट पेस्ट करें।',
-    };
   }
+
+  onProgress?.(100, 'पहचान पूरी हुई!');
+  return {
+    ...enRes,
+    detectedLang: finalLang,
+    detectionConfidence: onlineDet ? 'high' : localDet.confidence,
+  };
 }

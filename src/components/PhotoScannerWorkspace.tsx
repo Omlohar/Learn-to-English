@@ -10,6 +10,7 @@ import {
   RotateCw,
   ScanText,
   Upload,
+  X,
 } from 'lucide-react';
 import { SAMPLE_CHAPTERS, SampleChapter, generateSampleBookPhotoDataUrl } from '../data/samples';
 import {
@@ -22,6 +23,7 @@ import {
 import {
   CropRegion,
   PreprocessMode,
+  isOCRCancelledError,
   rotateImageDataUrl,
   runSmartMultilingualOCR,
 } from '../engine/ocr';
@@ -42,8 +44,21 @@ interface PhotoScannerWorkspaceProps {
   ) => void;
   targetLang?: TargetLangCode;
   sourceSelection?: SourceLangSelection;
+  onSelectSourceLang?: (lang: SourceLangSelection) => void;
   preferOnline?: boolean;
 }
+
+const QUICK_RETRY_LANGS: Array<{ code: SourceLangCode; label: string }> = [
+  { code: 'zh-CN', label: 'चीनी' },
+  { code: 'sa', label: 'संस्कृत' },
+  { code: 'en', label: 'इंग्लिश' },
+  { code: 'ja', label: 'जापानी' },
+  { code: 'ko', label: 'कोरियाई' },
+  { code: 'ar', label: 'अरबी' },
+  { code: 'ru', label: 'रूसी' },
+  { code: 'th', label: 'थाई' },
+  { code: 'es', label: 'स्पैनिश' },
+];
 
 type InputSubTab = 'photo' | 'samples' | 'paste';
 
@@ -77,6 +92,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   onChapterReady,
   targetLang = 'hi',
   sourceSelection = 'auto',
+  onSelectSourceLang,
   preferOnline = false,
 }) => {
   const langInfo = getTargetLanguage(targetLang);
@@ -84,6 +100,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
     sourceSelection === 'auto' ? 'ऑटो पहचान' : getSourceLanguage(sourceSelection).labelHi;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSourceRef = useRef<'camera' | 'upload'>('camera');
+  const abortControllerRef = useRef<AbortController | null>(null);
   const [subTab, setSubTab] = useState<InputSubTab>('photo');
   const [rotation, setRotation] = useState<0 | 90 | 180 | 270>(0);
   const [rotatedPreview, setRotatedPreview] = useState<string | null>(null);
@@ -96,15 +113,23 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   const [ocrProgress, setOcrProgress] = useState<number>(0);
   const [ocrStatus, setOcrStatus] = useState<string>('');
   const [ocrError, setOcrError] = useState<string>('');
+  const [showQuickLangPicker, setShowQuickLangPicker] = useState<boolean>(false);
   const [lowConfidenceDraft, setLowConfidenceDraft] = useState<{
     confidence: number;
     text: string;
     source: 'camera' | 'upload';
     detectedLang: SourceLangCode;
     noticeHi?: string;
+    needsManualLangChoice?: boolean;
   } | null>(null);
   const [manualTitle, setManualTitle] = useState<string>('');
   const [manualText, setManualText] = useState<string>('');
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   // Keep rotated preview synced so crop overlay always aligns 1:1 with visible photo
   useEffect(() => {
@@ -138,17 +163,33 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
     [cropTrim]
   );
 
+  const handleCancelScan = useCallback(() => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsProcessing(false);
+    setOcrProgress(0);
+    setOcrStatus('');
+    setOcrError('स्कैन रद्द कर दिया गया। आप चाहें तो नीचे से सीधी भाषा चुनकर तुरंत स्कैन कर सकते हैं।');
+    setShowQuickLangPicker(true);
+  }, []);
+
   const runOCRForImage = useCallback(
     async (
       imgSrc: string,
       rot: 0 | 90 | 180 | 270,
       mode: PreprocessMode,
       trim: CropTrim,
-      sourceType: 'camera' | 'upload'
+      sourceType: 'camera' | 'upload',
+      overrideSelection?: SourceLangSelection
     ) => {
       if (!imgSrc || isProcessing) return;
+      const controller = new AbortController();
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = controller;
+
       setIsProcessing(true);
       setOcrError('');
+      setShowQuickLangPicker(false);
       setLowConfidenceDraft(null);
       setOcrProgress(4);
       setOcrStatus(
@@ -161,43 +202,70 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
 
       try {
         const cropRegion = trimToCropRegion(trim);
+        const requestedSel = overrideSelection ?? sourceSelection;
         const effectiveSelection: SourceLangSelection =
-          sourceSelection === 'auto' && !preferOnline ? 'en' : sourceSelection;
-        const { text, confidence, dictRatio, detectedLang, noticeHi, offlineFallbackUsed } =
-          await runSmartMultilingualOCR(
-            imgSrc,
-            effectiveSelection,
-            (pct, label) => {
+          requestedSel === 'auto' && !preferOnline ? 'en' : requestedSel;
+        const {
+          text,
+          confidence,
+          dictRatio,
+          detectedLang,
+          noticeHi,
+          offlineFallbackUsed,
+          needsManualLangChoice,
+        } = await runSmartMultilingualOCR(
+          imgSrc,
+          effectiveSelection,
+          (pct, label) => {
+            if (!controller.signal.aborted) {
               setOcrProgress(pct);
               setOcrStatus(label);
-            },
-            {
-              rotationDeg: rot,
-              mode,
-              crop: cropRegion,
             }
-          );
+          },
+          {
+            rotationDeg: rot,
+            mode,
+            crop: cropRegion,
+            signal: controller.signal,
+          }
+        );
+
+        if (controller.signal.aborted) return;
 
         const cleanText = text.trim();
+        if (needsManualLangChoice) {
+          setLowConfidenceDraft({
+            confidence,
+            text: cleanText,
+            source: sourceType,
+            detectedLang,
+            noticeHi:
+              noticeHi ||
+              'ऑटो पहचान पूरी नहीं हो सकी। नीचे से सही भाषा चुनकर तुरंत दोबारा स्कैन करें।',
+            needsManualLangChoice: true,
+          });
+          setShowQuickLangPicker(true);
+          return;
+        }
+
         if (!cleanText || cleanText.length < 2) {
           setOcrError(
-            'फ़ोटो में साफ़ शब्द नहीं मिल सके। कृपया फ़ोटो घुमाएँ, केवल टेक्स्ट वाला हिस्सा क्रॉप करें, या ऊपर से सही भाषा चुनकर दोबारा स्कैन करें।'
+            'फ़ोटो में साफ़ शब्द नहीं मिल सके। कृपया फ़ोटो घुमाएँ, केवल टेक्स्ट वाला हिस्सा क्रॉप करें, या नीचे से सही भाषा चुनकर दोबारा स्कैन करें।'
           );
+          setShowQuickLangPicker(true);
           return;
         }
 
         const resolvedNotice =
-          sourceSelection === 'auto' && !preferOnline && !noticeHi
+          requestedSel === 'auto' && !preferOnline && !noticeHi
             ? 'ऑफ़लाइन मोड में इंग्लिश OCR चला — दूसरी भाषाओं की फ़ोटो के लिए "ऑटो / ऑनलाइन" चुनें।'
-            : offlineFallbackUsed
-              ? noticeHi
-              : noticeHi;
+            : noticeHi;
 
         const isLatinEn = detectedLang === 'en';
-        // Only pause for manual review when confidence is genuinely very low
+        // Only pause for manual review when confidence is genuinely very low (or offline non-English page)
         if (
           confidence > 0 &&
-          ((isLatinEn && confidence < 52 && dictRatio < 0.35) ||
+          ((isLatinEn && confidence < 58 && dictRatio < 0.35) ||
             (!isLatinEn && confidence < 42))
         ) {
           setLowConfidenceDraft({
@@ -206,7 +274,9 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             source: sourceType,
             detectedLang,
             noticeHi: resolvedNotice,
+            needsManualLangChoice: requestedSel === 'auto' && !preferOnline,
           });
+          setShowQuickLangPicker(true);
           return;
         }
 
@@ -214,15 +284,34 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         const title = firstLine.length > 36 ? `${firstLine.slice(0, 36)}...` : firstLine;
         onChapterReady(title, cleanText, sourceType, detectedLang, resolvedNotice);
       } catch (err) {
+        if (isOCRCancelledError(err) || controller.signal.aborted) {
+          return;
+        }
         const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
         setOcrError(
-          `फ़ोटो स्कैन नहीं हो सका${detail}। कृपया दूसरी साफ़ JPG/PNG फ़ोटो चुनें या टेक्स्ट पेस्ट करें।`
+          `फ़ोटो स्कैन नहीं हो सका${detail}। नीचे से सीधी भाषा चुनकर तुरंत कोशिश करें या टेक्स्ट पेस्ट करें।`
         );
+        setShowQuickLangPicker(true);
       } finally {
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
         setIsProcessing(false);
       }
     },
     [isProcessing, onChapterReady, preferOnline, sourceSelection]
+  );
+
+  const handleQuickLangRetry = useCallback(
+    (code: SourceLangCode) => {
+      if (!selectedImage || isProcessing) return;
+      onSelectSourceLang?.(code);
+      setOcrError('');
+      setLowConfidenceDraft(null);
+      setShowQuickLangPicker(false);
+      void runOCRForImage(selectedImage, rotation, preprocessMode, cropTrim, lastSourceRef.current, code);
+    },
+    [cropTrim, isProcessing, onSelectSourceLang, preprocessMode, rotation, runOCRForImage, selectedImage]
   );
 
   useEffect(() => {
@@ -234,6 +323,8 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       setCropTrim(DEFAULT_TRIM);
       setCropOpen(false);
       setLowConfidenceDraft(null);
+      setShowQuickLangPicker(false);
+      setOcrError('');
       setSubTab('photo');
       runOCRForImage(selectedImage, 0, preprocessMode, DEFAULT_TRIM, detectedSource);
     } else if (pendingAutoScan && !autoScanOnPhoto) {
@@ -254,6 +345,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
     if (!file) return;
     setOcrError('');
     setLowConfidenceDraft(null);
+    setShowQuickLangPicker(false);
     setRotation(0);
     setCropTrim(DEFAULT_TRIM);
     setCropOpen(false);
@@ -277,6 +369,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       setCropOpen(false);
       setOcrError('');
       setLowConfidenceDraft(null);
+      setShowQuickLangPicker(false);
       setSubTab('photo');
       lastSourceRef.current = 'upload';
       onImageSelected(photoUrl, autoScanOnPhoto);
@@ -425,6 +518,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       onImageSelected(null, false);
                       setOcrError('');
                       setLowConfidenceDraft(null);
+                      setShowQuickLangPicker(false);
                     }}
                     className="text-xs font-medium text-slate-500 hover:text-slate-900"
                   >
@@ -619,10 +713,10 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               )}
 
               {isProcessing && (
-                <div className="space-y-1.5 rounded-xl border border-blue-200 bg-blue-50 p-3">
-                  <div className="flex items-center justify-between text-xs font-medium text-blue-900">
-                    <span>{ocrStatus}</span>
-                    <span className="tabular-nums">{ocrProgress}%</span>
+                <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50 p-3">
+                  <div className="flex items-start justify-between gap-2 text-xs font-medium text-blue-900">
+                    <span className="min-w-0 break-words leading-snug">{ocrStatus}</span>
+                    <span className="tabular-nums shrink-0 font-semibold">{ocrProgress}%</span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-blue-200">
                     <div
@@ -630,76 +724,124 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       style={{ width: `${ocrProgress}%` }}
                     />
                   </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] leading-snug text-blue-800/80 min-w-0">
+                      {ocrStatus.includes('MB') || ocrStatus.includes('पैक')
+                        ? 'पहली बार डाउनलोड होकर फ़ोन में सेव होगा। सीधी भाषा चुनने से और तेज़ होगा।'
+                        : 'बेहतर नतीजे के लिए केवल टेक्स्ट वाला भाग क्रॉप रखें।'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCancelScan}
+                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-blue-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-900 hover:bg-blue-100 shrink-0"
+                    >
+                      <X className="h-3 w-3" />
+                      रद्द करें
+                    </button>
+                  </div>
                 </div>
               )}
 
               {ocrError && (
-                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs leading-relaxed text-red-800 break-words">
                   {ocrError}
                 </div>
               )}
 
-              {/* Low-Confidence Review Box */}
+              {/* Low-Confidence / Uncertain Language Review Box */}
               {lowConfidenceDraft && !isProcessing && (
                 <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
                   <div className="flex items-start gap-2 text-xs text-amber-950">
                     <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
-                    <div>
+                    <div className="min-w-0">
                       <p className="font-semibold">
-                        पहचान थोड़ी धुंधली रही (स्पष्टता {lowConfidenceDraft.confidence}%)
+                        {lowConfidenceDraft.needsManualLangChoice
+                          ? 'फ़ोटो की भाषा चुनकर तुरंत स्कैन करें'
+                          : `पहचान थोड़ी धुंधली रही (स्पष्टता ${lowConfidenceDraft.confidence}%)`}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-amber-900 leading-relaxed">
-                        अगर शब्द गलत दिखें तो फ़ोटो क्रॉप करें, &quot;साफ़ ग्रे&quot; फ़िल्टर चुनें, या नीचे सही करके पढ़ें:
+                      <p className="mt-0.5 text-[11px] text-amber-900 leading-relaxed break-words">
+                        {lowConfidenceDraft.needsManualLangChoice
+                          ? lowConfidenceDraft.noticeHi
+                          : 'अगर शब्द गलत दिखें तो सही भाषा चुनें, फ़ोटो क्रॉप करें, या नीचे सही करके पढ़ें:'}
                       </p>
                     </div>
                   </div>
-                  <textarea
-                    rows={4}
-                    value={lowConfidenceDraft.text}
-                    onChange={(e) =>
-                      setLowConfidenceDraft((prev) =>
-                        prev ? { ...prev, text: e.target.value } : null
-                      )
-                    }
-                    className="w-full rounded-lg border border-amber-300 bg-white p-2 text-xs leading-relaxed text-slate-900 focus:border-amber-600 focus:outline-none"
-                  />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const txt = lowConfidenceDraft.text.trim();
-                        if (!txt) return;
-                        const firstLine = txt.split('\n')[0]?.trim() || 'स्कैन किया गया पाठ';
-                        const title =
-                          firstLine.length > 36 ? `${firstLine.slice(0, 36)}...` : firstLine;
-                        onChapterReady(
-                          title,
-                          txt,
-                          lowConfidenceDraft.source,
-                          lowConfidenceDraft.detectedLang,
-                          lowConfidenceDraft.noticeHi
-                        );
-                      }}
-                      className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      यह टेक्स्ट पढ़ें
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        runOCRForImage(
-                          selectedImage,
-                          rotation,
-                          preprocessMode,
-                          cropTrim,
-                          lowConfidenceDraft.source
+                  {lowConfidenceDraft.text && !lowConfidenceDraft.needsManualLangChoice && (
+                    <textarea
+                      rows={4}
+                      value={lowConfidenceDraft.text}
+                      onChange={(e) =>
+                        setLowConfidenceDraft((prev) =>
+                          prev ? { ...prev, text: e.target.value } : null
                         )
                       }
-                      className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100"
-                    >
-                      दोबारा स्कैन
-                    </button>
+                      className="w-full rounded-lg border border-amber-300 bg-white p-2 text-xs leading-relaxed text-slate-900 focus:border-amber-600 focus:outline-none"
+                    />
+                  )}
+                  {!lowConfidenceDraft.needsManualLangChoice && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const txt = lowConfidenceDraft.text.trim();
+                          if (!txt) return;
+                          const firstLine = txt.split('\n')[0]?.trim() || 'स्कैन किया गया पाठ';
+                          const title =
+                            firstLine.length > 36 ? `${firstLine.slice(0, 36)}...` : firstLine;
+                          onChapterReady(
+                            title,
+                            txt,
+                            lowConfidenceDraft.source,
+                            lowConfidenceDraft.detectedLang,
+                            lowConfidenceDraft.noticeHi
+                          );
+                        }}
+                        className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        यह टेक्स्ट पढ़ें
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          runOCRForImage(
+                            selectedImage,
+                            rotation,
+                            preprocessMode,
+                            cropTrim,
+                            lowConfidenceDraft.source
+                          )
+                        }
+                        className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100"
+                      >
+                        दोबारा स्कैन
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 1-Tap Direct Language Picker (skips OSD download on slow mobile networks!) */}
+              {showQuickLangPicker && !isProcessing && (
+                <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5">
+                  <p className="text-[11px] font-semibold text-emerald-950">
+                    तेज़ सीधा स्कैन (बिना ऑटो-डिटेक्ट इंतज़ार के):
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_RETRY_LANGS.map((lang) => (
+                      <button
+                        key={lang.code}
+                        type="button"
+                        onClick={() => handleQuickLangRetry(lang.code)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                          sourceSelection === lang.code
+                            ? 'border-emerald-700 bg-emerald-700 text-white'
+                            : 'border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100'
+                        }`}
+                      >
+                        {lang.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}

@@ -82,6 +82,34 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: /^https:\/\/tessdata\.projectnaptha\.com\/4\.0\.0_fast\/.*\.traineddata\.gz$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'padhoguide-tessdata-cdn-v1',
+                expiration: {
+                  maxEntries: 20,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/(@tesseract\.js-data|tesseract\.js-core@7\.0\.0)\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'padhoguide-tesseract-core-v1',
+                expiration: {
+                  maxEntries: 12,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
           ],
         },
         devOptions: {

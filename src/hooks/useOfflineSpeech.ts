@@ -218,8 +218,17 @@ export function useOfflineSpeech(
           return bScore - aScore;
         });
 
-      setVoices(enList);
-      setHindiVoices(hiList);
+      const dedupeByName = (list: SpeechSynthesisVoice[]) => {
+        const seen = new Set<string>();
+        return list.filter((v) => {
+          if (seen.has(v.name)) return false;
+          seen.add(v.name);
+          return true;
+        });
+      };
+
+      setVoices(dedupeByName(enList));
+      setHindiVoices(dedupeByName(hiList));
 
       const currEn = voiceNameRef.current;
       const currHi = hindiVoiceNameRef.current;

@@ -1093,8 +1093,8 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           : `ऑनलाइन साफ़ ${srcInfo.labelHi} आवाज़ (स्वतः)`}
                       </option>
                     )}
-                    {voices.map((v) => (
-                      <option key={v.name} value={v.name}>
+                    {voices.map((v, idx) => (
+                      <option key={`${v.voiceURI || v.name}-${v.lang}-${idx}`} value={v.name}>
                         {v.name} {v.localService ? '(फ़ोन ऑफ़लाइन)' : '(फ़ोन ऑनलाइन)'}
                       </option>
                     ))}
@@ -1132,8 +1132,8 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           ऑनलाइन साफ़ {langInfo.labelHi} आवाज़ (स्वतः)
                         </option>
                       )}
-                      {hindiVoices.map((v) => (
-                        <option key={v.name} value={v.name}>
+                      {hindiVoices.map((v, idx) => (
+                        <option key={`${v.voiceURI || v.name}-${v.lang}-${idx}`} value={v.name}>
                           {v.name} {v.localService ? '(फ़ोन ऑफ़लाइन)' : '(फ़ोन ऑनलाइन)'}
                         </option>
                       ))}

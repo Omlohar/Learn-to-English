@@ -280,6 +280,7 @@ export default function App() {
                 }}
                 targetLang={targetLang}
                 sourceSelection={sourceSelection}
+                onSelectSourceLang={(lang) => setSourceSelection(lang)}
                 preferOnline={effectiveOnline}
                 onChapterReady={handleChapterReady}
               />
