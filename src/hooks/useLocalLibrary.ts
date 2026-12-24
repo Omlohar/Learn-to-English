@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { SourceLangCode } from '../engine/languages';
 
 export interface SavedChapter {
   id: string;
@@ -6,6 +7,7 @@ export interface SavedChapter {
   rawText: string;
   createdAt: string;
   source: 'camera' | 'upload' | 'text' | 'sample';
+  sourceLang?: SourceLangCode;
 }
 
 export interface SavedWord {
@@ -13,6 +15,7 @@ export interface SavedWord {
   pron: string;
   hindi: string;
   addedAt: string;
+  sourceLang?: SourceLangCode;
 }
 
 const CHAPTERS_KEY = 'padhoguide_chapters_v1';

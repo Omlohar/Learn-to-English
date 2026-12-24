@@ -1,0 +1,275 @@
+import {
+  ScriptFamily,
+  SourceLangCode,
+  getSourceLanguage,
+  isValidSourceLang,
+} from './languages';
+
+export interface DetectionResult {
+  lang: SourceLangCode;
+  confidence: 'high' | 'medium' | 'low';
+  script: ScriptFamily;
+}
+
+/**
+ * Detects dominant script family of extracted or pasted text (zero network required).
+ */
+export function detectScriptFamilyFromText(text: string): ScriptFamily {
+  if (!text || !text.trim()) return 'latin';
+  const counts: Record<ScriptFamily, number> = {
+    devanagari: (text.match(/[\u0900-\u097F]/g) || []).length,
+    arabic: (text.match(/[\u0600-\u06FF]/g) || []).length,
+    cyrillic: (text.match(/[\u0400-\u04FF]/g) || []).length,
+    japanese: (text.match(/[\u3040-\u30FF]/g) || []).length,
+    han: (text.match(/[\u4E00-\u9FFF]/g) || []).length,
+    korean: (text.match(/[\uAC00-\uD7AF\u1100-\u11FF]/g) || []).length,
+    thai: (text.match(/[\u0E00-\u0E7F]/g) || []).length,
+    latin: (text.match(/[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/g) || []).length,
+  };
+
+  // Japanese mixes Hiragana/Katakana + Kanji (Han); even a couple of Kana prove Japanese
+  if (counts.japanese >= 2 && counts.japanese + counts.han >= counts.latin) {
+    return 'japanese';
+  }
+
+  let best: ScriptFamily = 'latin';
+  let bestCount = counts.latin;
+  for (const fam of [
+    'devanagari',
+    'arabic',
+    'cyrillic',
+    'korean',
+    'thai',
+    'han',
+    'japanese',
+  ] as ScriptFamily[]) {
+    if (counts[fam] > bestCount) {
+      best = fam;
+      bestCount = counts[fam];
+    }
+  }
+  return best;
+}
+
+const LATIN_STOPWORDS: Record<
+  'en' | 'es' | 'fr' | 'de' | 'pt' | 'it' | 'tr' | 'id' | 'vi',
+  Set<string>
+> = {
+  en: new Set([
+    'the', 'and', 'of', 'to', 'in', 'is', 'was', 'for', 'with', 'that', 'this',
+    'it', 'he', 'she', 'they', 'are', 'were', 'from', 'have', 'not', 'but',
+    'one', 'once', 'upon', 'time', 'his', 'her', 'their', 'what', 'when', 'where',
+    'very', 'there', 'saw', 'could', 'would', 'should', 'into', 'about', 'after',
+  ]),
+  es: new Set([
+    'el', 'la', 'los', 'las', 'de', 'del', 'que', 'en', 'un', 'una', 'unos',
+    'por', 'para', 'con', 'no', 'es', 'son', 'fue', 'está', 'están', 'como',
+    'pero', 'su', 'sus', 'muy', 'más', 'también', 'este', 'esta', 'hola', 'agua',
+    'cuervo', 'vio', 'sediento', 'todo', 'todos', 'sobre', 'porque', 'cuando',
+  ]),
+  fr: new Set([
+    'le', 'la', 'les', 'de', 'des', 'du', 'un', 'une', 'et', 'est', 'sont',
+    'dans', 'en', 'pour', 'pas', 'que', 'qui', 'avec', 'sur', 'mais', 'ce',
+    'cette', 'ces', 'je', 'tu', 'il', 'elle', 'nous', 'vous', 'ils', 'bonjour',
+    'merci', 'très', 'plus', 'aussi', 'être', 'avoir', 'tout', 'eau', 'comment',
+  ]),
+  de: new Set([
+    'der', 'die', 'das', 'und', 'ist', 'ein', 'eine', 'einen', 'einem', 'nicht',
+    'zu', 'in', 'von', 'mit', 'für', 'auf', 'sich', 'den', 'dem', 'des', 'als',
+    'auch', 'aber', 'wie', 'ich', 'du', 'er', 'sie', 'es', 'wir', 'ihr', 'war',
+    'sind', 'wird', 'haben', 'hallo', 'danke', 'sehr', 'wasser', 'über', 'oder',
+  ]),
+  pt: new Set([
+    'o', 'a', 'os', 'as', 'de', 'do', 'da', 'dos', 'das', 'que', 'em', 'no',
+    'na', 'um', 'uma', 'para', 'com', 'não', 'é', 'são', 'foi', 'como', 'mas',
+    'por', 'mais', 'muito', 'seu', 'sua', 'está', 'você', 'ele', 'ela', 'olá',
+    'obrigado', 'água', 'também', 'quando', 'sobre', 'este', 'esta', 'tudo',
+  ]),
+  it: new Set([
+    'il', 'lo', 'la', 'gli', 'le', 'di', 'del', 'della', 'che', 'in', 'un',
+    'una', 'per', 'con', 'non', 'è', 'sono', 'era', 'come', 'ma', 'suo', 'sua',
+    'molto', 'più', 'anche', 'ciao', 'grazie', 'acqua', 'questo', 'questa',
+    'tutto', 'nel', 'nella', 'degli', 'delle', 'al', 'alla', 'essere', 'avere',
+  ]),
+  tr: new Set([
+    've', 'bir', 'bu', 'da', 'de', 'için', 'ile', 'ama', 'çok', 'var', 'yok',
+    'gibi', 'olarak', 'daha', 'ne', 'ben', 'sen', 'biz', 'siz', 'onlar', 'gün',
+    'merhaba', 'teşekkür', 'evet', 'hayır', 'su', 'kadar', 'sonra', 'önce',
+  ]),
+  id: new Set([
+    'dan', 'yang', 'di', 'ke', 'dari', 'ini', 'itu', 'untuk', 'dengan', 'tidak',
+    'adalah', 'pada', 'saya', 'kamu', 'dia', 'kami', 'kita', 'mereka', 'juga',
+    'bisa', 'ada', 'akan', 'sudah', 'halo', 'terima', 'kasih', 'air', 'tetapi',
+    'sangat', 'atau', 'dalam', 'karena', 'sebagai', 'oleh',
+  ]),
+  vi: new Set([
+    'và', 'là', 'của', 'có', 'trong', 'cho', 'không', 'một', 'này', 'với',
+    'được', 'các', 'những', 'người', 'tôi', 'bạn', 'anh', 'chị', 'rất', 'đã',
+    'sẽ', 'khi', 'nhưng', 'về', 'xin', 'chào', 'cảm', 'ơn', 'nước', 'nhiều',
+  ]),
+};
+
+/**
+ * Fast, accurate offline language detection for all 17 supported source languages.
+ */
+export function detectLanguageFromText(text: string): DetectionResult {
+  const clean = text.trim();
+  if (!clean) return { lang: 'en', confidence: 'low', script: 'latin' };
+
+  const script = detectScriptFamilyFromText(clean);
+
+  if (script === 'devanagari') {
+    return { lang: 'sa', confidence: 'high', script };
+  }
+  if (script === 'cyrillic') {
+    return { lang: 'ru', confidence: 'high', script };
+  }
+  if (script === 'japanese') {
+    return { lang: 'ja', confidence: 'high', script };
+  }
+  if (script === 'han') {
+    return { lang: 'zh-CN', confidence: 'high', script };
+  }
+  if (script === 'korean') {
+    return { lang: 'ko', confidence: 'high', script };
+  }
+  if (script === 'thai') {
+    return { lang: 'th', confidence: 'high', script };
+  }
+  if (script === 'arabic') {
+    // Persian-only letters: پ چ ژ گ ک ی
+    const faHits = (clean.match(/[پچژگکی]/g) || []).length;
+    const arHits = (clean.match(/[ةضصظثذئك]/g) || []).length;
+    if (faHits >= 1 && faHits >= arHits) {
+      return { lang: 'fa', confidence: faHits >= 2 ? 'high' : 'medium', script };
+    }
+    return { lang: 'ar', confidence: 'high', script };
+  }
+
+  // Latin-script language disambiguation via unique diacritics + stopword scoring
+  const lower = clean.toLowerCase();
+  const scores: Record<'en' | 'es' | 'fr' | 'de' | 'pt' | 'it' | 'tr' | 'id' | 'vi', number> = {
+    en: 0,
+    es: 0,
+    fr: 0,
+    de: 0,
+    pt: 0,
+    it: 0,
+    tr: 0,
+    id: 0,
+    vi: 0,
+  };
+
+  // Unique / strongly diagnostic characters
+  if (/[ăđơưệộậắằẳẵấầẩẫếềểễốồổỗớờởỡứừửữ]/i.test(lower)) scores.vi += 12;
+  if (/[ğşışİ]/i.test(clean)) scores.tr += 10;
+  if (/[ß]/i.test(clean)) scores.de += 10;
+  if (/[äöü]/i.test(lower)) scores.de += 6;
+  if (/[ñ¿¡]/i.test(lower)) scores.es += 10;
+  if (/[ãõ]/i.test(lower)) scores.pt += 10;
+  if (/[œæêè]/i.test(lower)) scores.fr += 5;
+  if (/[ç]/i.test(lower)) {
+    scores.fr += 3;
+    scores.pt += 3;
+    scores.tr += 4;
+  }
+  if (/[àìòù]/i.test(lower)) scores.it += 2.5;
+  if (/[áéíóú]/i.test(lower)) {
+    scores.es += 1.5;
+    scores.pt += 1.5;
+  }
+
+  // Tokenize words preserving Latin diacritics
+  const words = lower.match(/[a-z\u00C0-\u024F\u1E00-\u1EFF]+/g) || [];
+  for (const w of words) {
+    for (const lang of Object.keys(LATIN_STOPWORDS) as Array<keyof typeof LATIN_STOPWORDS>) {
+      if (LATIN_STOPWORDS[lang].has(w)) {
+        scores[lang] += w.length >= 4 ? 2.5 : 1.5;
+      }
+    }
+  }
+
+  // Strong bias toward English when zero non-English diacritics/hits appear (prevents random short-word flips)
+  const sorted = (Object.keys(scores) as Array<keyof typeof scores>).sort(
+    (a, b) => scores[b] - scores[a]
+  );
+  const topLang = sorted[0];
+  const topScore = scores[topLang];
+  const runnerUp = scores[sorted[1]];
+
+  if (topScore === 0) {
+    return { lang: 'en', confidence: 'low', script: 'latin' };
+  }
+  if (topLang === 'en' || topScore - runnerUp >= 3) {
+    return { lang: topLang, confidence: topScore >= 4 ? 'high' : 'medium', script: 'latin' };
+  }
+  return { lang: topLang, confidence: 'medium', script: 'latin' };
+}
+
+/**
+ * Optional keyless online language confirmation using Google GTX `sl=auto`.
+ * Returns null if offline, rate-limited, or detected code is outside our 17 source languages.
+ */
+export async function detectLanguageOnline(
+  text: string,
+  externalSignal?: AbortSignal
+): Promise<SourceLangCode | null> {
+  const sample = text.replace(/\s+/g, ' ').trim().slice(0, 260);
+  if (!sample) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+
+  const controller = new AbortController();
+  const timer =
+    typeof window !== 'undefined' ? window.setTimeout(() => controller.abort(), 3000) : null;
+  const onAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onAbort);
+
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(
+      sample
+    )}`;
+    const res = await fetch(url, { signal: controller.signal, referrerPolicy: 'no-referrer' });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const rawCode = typeof data?.[2] === 'string' ? data[2] : '';
+    const mapped =
+      rawCode === 'zh' || rawCode === 'zh-Hans' || rawCode === 'zh-Hant' ? 'zh-CN' : rawCode;
+    if (isValidSourceLang(mapped)) {
+      return mapped;
+    }
+    // If GTX detects Hindi/Marathi/Nepali on a Devanagari page, keep Sanskrit source mode
+    if (rawCode === 'hi' || rawCode === 'mr' || rawCode === 'ne') {
+      return 'sa';
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (timer !== null && typeof window !== 'undefined') window.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onAbort);
+  }
+}
+
+export function getTesseractLangForScript(script: ScriptFamily, hintLang?: SourceLangCode): string {
+  if (hintLang) {
+    return getSourceLanguage(hintLang).tesseractLang;
+  }
+  switch (script) {
+    case 'devanagari':
+      return 'san';
+    case 'arabic':
+      return 'ara';
+    case 'cyrillic':
+      return 'rus';
+    case 'japanese':
+      return 'jpn';
+    case 'han':
+      return 'chi_sim';
+    case 'korean':
+      return 'kor';
+    case 'thai':
+      return 'tha';
+    default:
+      return 'eng';
+  }
+}

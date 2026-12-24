@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  SourceLangCode,
   TargetLangCode,
+  getSourceLanguage,
   getTargetLanguage,
+  isSourceLanguageVoice,
   isTargetLanguageVoice,
   matchesLanguageScript,
 } from '../engine/languages';
@@ -60,10 +63,18 @@ export interface SentenceRange {
 
 export function useOfflineSpeech(
   preferOnlineVoice = false,
-  targetLang: TargetLangCode = 'hi'
+  targetLang: TargetLangCode = 'hi',
+  sourceLang: SourceLangCode = 'en'
 ) {
   const langInfo = getTargetLanguage(targetLang);
+  const srcInfo = getSourceLanguage(sourceLang);
   const canUseOnlineTargetTts = Boolean(langInfo.onlineTtsCode);
+  const effectiveSourceOnlineTtsCode: string | null =
+    sourceLang === 'en'
+      ? null // handled by onlineEnLang selector
+      : sourceLang === 'sa'
+        ? 'hi' // Sanskrit Devanagari reads cleanly via online Hindi TTS when user taps Listen
+        : srcInfo.onlineTtsCode;
 
   const [isSupported, setIsSupported] = useState(false);
   const [isSpeakingAll, setIsSpeakingAll] = useState(false);
@@ -92,6 +103,7 @@ export function useOfflineSpeech(
   const voiceNameRef = useRef<string>(voiceName);
   const hindiVoiceNameRef = useRef<string>(hindiVoiceName);
   const prevTargetLangRef = useRef<TargetLangCode>(targetLang);
+  const prevSourceLangRef = useRef<SourceLangCode>(sourceLang);
   const cancelledRef = useRef(false);
   const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const gapTimerRef = useRef<number | null>(null);
@@ -152,22 +164,32 @@ export function useOfflineSpeech(
     const loadVoices = () => {
       const all = window.speechSynthesis.getVoices();
       const enList = all
-        .filter((v) => v.lang.toLowerCase().startsWith('en'))
+        .filter((v) => isSourceLanguageVoice(v, sourceLang))
         .sort((a, b) => {
           const aNet = !a.localService;
           const bNet = !b.localService;
           const aScore =
             (preferOnlineVoice ? (aNet ? 4 : 0) : a.localService ? 4 : 0) +
-            (a.lang.toLowerCase().includes('in') ? 2 : 0) +
+            (sourceLang === 'en' && a.lang.toLowerCase().includes('in') ? 2 : 0) +
             (/google|natural|neural|samantha|daniel|rishi|heera|veena/i.test(a.name) ? 2 : 0) -
             (/espeak|pico/i.test(a.name) ? 2 : 0);
           const bScore =
             (preferOnlineVoice ? (bNet ? 4 : 0) : b.localService ? 4 : 0) +
-            (b.lang.toLowerCase().includes('in') ? 2 : 0) +
+            (sourceLang === 'en' && b.lang.toLowerCase().includes('in') ? 2 : 0) +
             (/google|natural|neural|samantha|daniel|rishi|heera|veena/i.test(b.name) ? 2 : 0) -
             (/espeak|pico/i.test(b.name) ? 2 : 0);
           return bScore - aScore;
         });
+
+      if (prevSourceLangRef.current !== sourceLang) {
+        prevSourceLangRef.current = sourceLang;
+        userPickedEnRef.current = false;
+        setAudioNotice(null);
+        stopOnlineAudio();
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
+      }
 
       if (prevTargetLangRef.current !== targetLang) {
         prevTargetLangRef.current = targetLang;
@@ -241,7 +263,7 @@ export function useOfflineSpeech(
       window.clearTimeout(t1);
       window.clearTimeout(t2);
     };
-  }, [canUseOnlineTargetTts, langInfo.ttsLang, preferOnlineVoice, targetLang]);
+  }, [canUseOnlineTargetTts, langInfo.ttsLang, preferOnlineVoice, sourceLang, targetLang]);
 
   useEffect(() => {
     return () => {
@@ -283,9 +305,19 @@ export function useOfflineSpeech(
 
   const createUtterance = useCallback(
     (text: string, customRate?: number, forceLocalOnly = false) => {
-      const cleanText = sanitizeEnglishTextForAudio(text);
+      const cleanText =
+        sourceLang === 'en'
+          ? sanitizeEnglishTextForAudio(text)
+          : sourceLang === 'sa'
+            ? sanitizeHindiTextForAudio(text, false)
+            : sanitizeIndicTextForAudio(text);
       const u = new SpeechSynthesisUtterance(cleanText);
-      u.lang = voiceName === ONLINE_EN_US_VOICE_ID ? 'en-US' : 'en-IN';
+      u.lang =
+        sourceLang === 'en'
+          ? voiceName === ONLINE_EN_US_VOICE_ID
+            ? 'en-US'
+            : 'en-IN'
+          : srcInfo.ttsLang;
       u.rate = customRate ?? rate;
       u.pitch = 1;
 
@@ -294,28 +326,24 @@ export function useOfflineSpeech(
           ? voices
           : window.speechSynthesis
               .getVoices()
-              .filter((v) => v.lang.toLowerCase().startsWith('en'));
+              .filter((v) => isSourceLanguageVoice(v, sourceLang));
 
       const chosen = forceLocalOnly
-        ? availableVoices.find((v) => v.localService && v.lang.toLowerCase().includes('in')) ||
-          availableVoices.find((v) => v.localService)
+        ? availableVoices.find((v) => v.localService)
         : (!isOnlineEnVoiceId(voiceName)
             ? availableVoices.find((v) => v.name === voiceName)
             : undefined) ||
-          (preferOnlineVoice
-            ? availableVoices.find((v) => !v.localService && v.lang.toLowerCase().includes('in'))
-            : undefined) ||
-          availableVoices.find((v) => v.localService && v.lang.toLowerCase().includes('in')) ||
+          (preferOnlineVoice ? availableVoices.find((v) => !v.localService) : undefined) ||
           availableVoices.find((v) => v.localService) ||
           availableVoices[0];
 
       if (chosen) {
         u.voice = chosen;
-        u.lang = chosen.lang;
+        u.lang = chosen.lang.replace('_', '-');
       }
       return u;
     },
-    [preferOnlineVoice, rate, voiceName, voices]
+    [preferOnlineVoice, rate, sourceLang, srcInfo.ttsLang, voiceName, voices]
   );
 
   const createHindiUtterance = useCallback(
@@ -374,10 +402,16 @@ export function useOfflineSpeech(
     (!userPickedHiRef.current || hindiVoiceName === ONLINE_HINDI_VOICE_ID);
 
   const shouldUseOnlineEnglish =
-    preferOnlineVoice && (!userPickedEnRef.current || isOnlineEnVoiceId(voiceName));
+    preferOnlineVoice &&
+    (sourceLang === 'en' || Boolean(effectiveSourceOnlineTtsCode)) &&
+    (!userPickedEnRef.current || isOnlineEnVoiceId(voiceName));
 
-  const onlineEnLang: 'en-IN' | 'en-US' =
-    voiceName === ONLINE_EN_US_VOICE_ID ? 'en-US' : 'en-IN';
+  const onlineEnLang: string =
+    sourceLang === 'en'
+      ? voiceName === ONLINE_EN_US_VOICE_ID
+        ? 'en-US'
+        : 'en-IN'
+      : effectiveSourceOnlineTtsCode || srcInfo.ttsLang;
 
   const speakEnglishViaSynth = useCallback(
     (
@@ -857,7 +891,9 @@ export function useOfflineSpeech(
         const trimmed = block.trim();
         if (!trimmed) return;
 
-        const sentences = (trimmed.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [trimmed])
+        const sentences = (
+          trimmed.match(/[^.!?।॥。！？؟]+[.!?।॥。！？؟]+|[^.!?।॥。！？؟]+$/g) || [trimmed]
+        )
           .map((s) => s.trim())
           .filter(Boolean);
 

@@ -1,5 +1,6 @@
 import { IRREGULAR_FORMS, LEXICON, LexiconEntry, PHRASE_MAP, PhraseEntry } from './lexicon';
 import { getCachedOnlineWordHindi } from './onlineTranslate';
+import { normalizeSourceLookupWord, sourceWordToDevanagari } from './foreignPhonetics';
 import { wordToDevanagari } from './phonetics';
 
 export interface WordToken {
@@ -1654,6 +1655,166 @@ export function translateParagraphToHindi(paragraphText: string, index = 0): Tra
     hindi: translatedSentences.map((s) => s.hindi).join(' '),
     words: translatedSentences.flatMap((s) => s.words),
     sentences: translatedSentences,
+    photoLines,
+  };
+}
+
+function splitSourceWords(line: string, sourceLang: import('./languages').SourceLangCode): string[] {
+  const trimmed = line.trim();
+  if (!trimmed) return [];
+  if (sourceLang === 'zh-CN' || sourceLang === 'ja' || sourceLang === 'th') {
+    try {
+      const Seg = (Intl as unknown as {
+        Segmenter?: new (
+          locale: string,
+          opts: { granularity: 'word' }
+        ) => { segment: (input: string) => Iterable<{ segment: string; isWordLike?: boolean }> };
+      }).Segmenter;
+      if (Seg) {
+        const seg = new Seg(sourceLang, { granularity: 'word' });
+        const parts: string[] = [];
+        for (const item of seg.segment(trimmed)) {
+          const s = item.segment.trim();
+          if (s) parts.push(s);
+        }
+        if (parts.length > 0) return parts;
+      }
+    } catch {
+      // fall through to whitespace/char split
+    }
+    const ws = trimmed.split(/\s+/).filter(Boolean);
+    if (ws.length > 1) return ws;
+    return Array.from(trimmed).filter((ch) => ch.trim().length > 0);
+  }
+  return trimmed.split(/\s+/).filter(Boolean);
+}
+
+function splitSourceSentences(cleaned: string): string[] {
+  const matches = cleaned.match(/[^.!?।॥。！？؟]+[.!?।॥。！？؟]+|[^.!?।॥。！？؟]+$/g);
+  return (matches || [cleaned]).map((s) => s.trim()).filter(Boolean);
+}
+
+export function lookupSingleSourceWord(
+  rawWord: string,
+  sourceLang: import('./languages').SourceLangCode
+): WordToken {
+  if (sourceLang === 'en') return lookupSingleWord(rawWord);
+  const raw = rawWord.trim();
+  const clean = normalizeSourceLookupWord(raw, sourceLang);
+  const pron = sourceWordToDevanagari(clean || raw, sourceLang);
+  return {
+    raw,
+    clean,
+    pron,
+    hindi: '',
+    foundInDict: false,
+  };
+}
+
+function normalizeForSource(raw: string, sourceLang: import('./languages').SourceLangCode): string {
+  return normalizeSourceLookupWord(raw, sourceLang);
+}
+
+function pronForSource(word: string, sourceLang: import('./languages').SourceLangCode): string {
+  return sourceWordToDevanagari(word, sourceLang);
+}
+
+export function translateLineForSource(
+  sourceLine: string,
+  index = 0,
+  sourceLang: import('./languages').SourceLangCode = 'en'
+): TranslatedLine {
+  if (sourceLang === 'en') return translateLineToHindi(sourceLine, index);
+  const trimmed = sourceLine.trim();
+  const rawParts = splitSourceWords(trimmed, sourceLang);
+  const words: WordToken[] = rawParts.map((raw) => {
+    const clean = normalizeForSource(raw, sourceLang);
+    return {
+      raw,
+      clean,
+      pron: pronForSource(clean || raw, sourceLang),
+      hindi: '',
+      foundInDict: false,
+    };
+  });
+  return {
+    id: `line-${sourceLang}-${index}-${trimmed.slice(0, 16)}`,
+    english: trimmed,
+    pronunciation: words.map((w) => w.pron || w.raw).join(' '),
+    hindi: '',
+    words,
+  };
+}
+
+export function translateParagraphForSource(
+  paragraphText: string,
+  index = 0,
+  sourceLang: import('./languages').SourceLangCode = 'en'
+): TranslatedParagraph {
+  if (sourceLang === 'en') return translateParagraphToHindi(paragraphText, index);
+  const rawPhysicalLines = paragraphText
+    .split(/\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const physicalLines = rawPhysicalLines.length > 0 ? rawPhysicalLines : [''];
+  const cleaned = physicalLines.join(' ').replace(/\s+/g, ' ').trim();
+  const rawSentences = splitSourceSentences(cleaned);
+  const sentences = rawSentences.map((s, sIdx) => translateLineForSource(s, sIdx, sourceLang));
+  const paraText = sentences.map((s) => s.english).join(' ');
+
+  const sentenceBounds: Array<{ start: number; end: number }> = [];
+  let sCursor = 0;
+  for (const s of sentences) {
+    const idx = paraText.indexOf(s.english, sCursor);
+    const start = idx !== -1 ? idx : sCursor;
+    const end = start + s.english.length;
+    sentenceBounds.push({ start, end });
+    sCursor = end;
+  }
+
+  let wCursor = 0;
+  const photoLines: PhotoLine[] = physicalLines.map((lineStr, lIdx) => {
+    const rawWords = splitSourceWords(lineStr, sourceLang);
+    const tokens: PhotoLineTokenSpan[] = rawWords.map((raw) => {
+      const clean = normalizeForSource(raw, sourceLang);
+      const token: WordToken = {
+        raw,
+        clean,
+        pron: pronForSource(clean || raw, sourceLang),
+        hindi: '',
+        foundInDict: false,
+      };
+      const foundAt = paraText.indexOf(raw, wCursor);
+      const charStart = foundAt !== -1 ? foundAt : wCursor;
+      const charEnd = charStart + raw.length;
+      if (foundAt !== -1) wCursor = charEnd;
+      let sentenceIndex = 0;
+      for (let b = 0; b < sentenceBounds.length; b++) {
+        if (charStart >= sentenceBounds[b].start && charStart <= sentenceBounds[b].end) {
+          sentenceIndex = b;
+          break;
+        }
+        if (charStart > sentenceBounds[b].end) {
+          sentenceIndex = Math.min(sentenceBounds.length - 1, b + 1);
+        }
+      }
+      return { token, sentenceIndex, charStart, charEnd };
+    });
+    return {
+      id: `para-${sourceLang}-${index}-line-${lIdx}`,
+      english: lineStr,
+      pronunciation: tokens.map((t) => t.token.pron || t.token.raw).join(' '),
+      tokens,
+    };
+  });
+
+  return {
+    id: `para-${sourceLang}-${index}-${cleaned.slice(0, 16)}`,
+    english: paraText,
+    pronunciation: sentences.map((s) => s.pronunciation).join(' '),
+    hindi: '',
+    words: sentences.flatMap((s) => s.words),
+    sentences,
     photoLines,
   };
 }

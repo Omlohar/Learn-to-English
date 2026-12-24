@@ -17,9 +17,19 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { TargetLangCode, getTargetLanguage } from '../engine/languages';
-import { splitIntoParagraphs, splitIntoReadableLines } from '../engine/ocr';
 import {
+  SOURCE_LANGUAGES,
+  SourceLangCode,
+  TargetLangCode,
+  getSourceLanguage,
+  getTargetLanguage,
+} from '../engine/languages';
+import {
+  splitIntoParagraphsForSource,
+  splitIntoReadableLinesForSource,
+} from '../engine/ocr';
+import {
+  fetchWordRomanizationOnline,
   getCachedOnlineTranslation,
   getCachedOnlineWordTranslation,
   translateSentencesOnline,
@@ -32,15 +42,16 @@ import {
   ONLINE_HINDI_VOICE_ID,
   unlockOnlineAudio,
 } from '../engine/onlineTts';
+import { sourceWordToDevanagari } from '../engine/foreignPhonetics';
 import { transliterateDevanagari } from '../engine/scriptTranslit';
 import { splitWordForPractice } from '../engine/phonetics';
 import {
   TranslatedLine,
   TranslatedParagraph,
   WordToken,
-  lookupSingleWord,
-  translateLineToHindi,
-  translateParagraphToHindi,
+  lookupSingleSourceWord,
+  translateLineForSource,
+  translateParagraphForSource,
 } from '../engine/translator';
 import { SpeechMode, useOfflineSpeech } from '../hooks/useOfflineSpeech';
 
@@ -50,11 +61,19 @@ interface ChapterReaderProps {
   sourceImage?: string | null;
   preferOnline?: boolean;
   targetLang?: TargetLangCode;
+  sourceLang?: SourceLangCode;
+  sourceNotice?: string | null;
+  onChangeSourceLang?: (lang: SourceLangCode) => void;
   onUpdateText: (newTitle: string, newText: string) => void;
   onSaveChapter: (title: string, rawText: string) => void;
   onBackToScan: () => void;
   isWordSaved: (word: string) => boolean;
-  onToggleSaveWord: (item: { word: string; pron: string; hindi: string }) => void;
+  onToggleSaveWord: (item: {
+    word: string;
+    pron: string;
+    hindi: string;
+    sourceLang?: SourceLangCode;
+  }) => void;
 }
 
 type ReaderPane = 'all' | 'english' | 'pron' | 'hindi';
@@ -65,6 +84,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   sourceImage = null,
   preferOnline = false,
   targetLang = 'hi',
+  sourceLang = 'en',
+  sourceNotice = null,
+  onChangeSourceLang,
   onUpdateText,
   onSaveChapter,
   onBackToScan,
@@ -72,12 +94,22 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   onToggleSaveWord,
 }) => {
   const langInfo = getTargetLanguage(targetLang);
+  const srcInfo = getSourceLanguage(sourceLang);
   const isHindi = targetLang === 'hi';
+  const isEnglishSource = sourceLang === 'en';
+  const useLocalDict = isEnglishSource && isHindi;
+  const needsOnlineRoman =
+    !isEnglishSource &&
+    srcInfo.scriptFamily !== 'latin' &&
+    srcInfo.scriptFamily !== 'devanagari';
+  const sourceHasOnlineTts =
+    isEnglishSource || sourceLang === 'sa' || Boolean(srcInfo.onlineTtsCode);
   const pronIsDeva = langInfo.isDevanagari || !langInfo.translitPronToOwnScript;
   const pronIsRtl = Boolean(langInfo.translitPronToOwnScript && langInfo.rtl);
   const [activePane, setActivePane] = useState<ReaderPane>('all');
   const [onlineHindiMap, setOnlineHindiMap] = useState<Record<string, string>>({});
   const [onlineWordMap, setOnlineWordMap] = useState<Record<string, string>>({});
+  const [onlineRomanMap, setOnlineRomanMap] = useState<Record<string, string>>({});
   const [isEnhancingOnline, setIsEnhancingOnline] = useState(false);
   const [onlineRetryNonce, setOnlineRetryNonce] = useState(0);
   const [isLookingUpWord, setIsLookingUpWord] = useState(false);
@@ -112,8 +144,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const lastCenteredKeyRef = useRef<string | null>(null);
   const readerContainerRef = useRef<HTMLDivElement | null>(null);
   const targetLangRef = useRef<TargetLangCode>(targetLang);
+  const sourceLangRef = useRef<SourceLangCode>(sourceLang);
   const wordLookupSeqRef = useRef(0);
   targetLangRef.current = targetLang;
+  sourceLangRef.current = sourceLang;
 
   useEffect(() => {
     try {
@@ -160,35 +194,35 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     pause,
     resume,
     stop,
-  } = useOfflineSpeech(preferOnline, targetLang);
+  } = useOfflineSpeech(preferOnline, targetLang, sourceLang);
 
   const offlineParagraphs: TranslatedParagraph[] = useMemo(() => {
-    const blocks = splitIntoParagraphs(rawText);
-    return blocks.map((block, idx) => translateParagraphToHindi(block, idx));
-  }, [rawText]);
+    const blocks = splitIntoParagraphsForSource(rawText, sourceLang);
+    return blocks.map((block, idx) => translateParagraphForSource(block, idx, sourceLang));
+  }, [rawText, sourceLang]);
 
   const offlineLines: TranslatedLine[] = useMemo(() => {
-    const rawLines = splitIntoReadableLines(rawText);
-    return rawLines.map((line, idx) => translateLineToHindi(line, idx));
-  }, [rawText]);
+    const rawLines = splitIntoReadableLinesForSource(rawText, sourceLang);
+    return rawLines.map((line, idx) => translateLineForSource(line, idx, sourceLang));
+  }, [rawText, sourceLang]);
 
   // Normalize whitespace consistently so multi-line scanned sentences always match cache keys
   const normKey = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-  // Reset per-language maps and stop playback when targetLang changes
+  // Reset per-language maps and stop playback when targetLang or sourceLang changes
   useEffect(() => {
     stop();
     const cachedSents: Record<string, string> = {};
     for (const p of offlineParagraphs) {
       for (const s of p.sentences) {
         const key = normKey(s.english);
-        const hit = key ? getCachedOnlineTranslation(key, targetLang) : null;
+        const hit = key ? getCachedOnlineTranslation(key, targetLang, sourceLang) : null;
         if (hit) cachedSents[key] = hit;
       }
     }
     for (const l of offlineLines) {
       const key = normKey(l.english);
-      const hit = key ? getCachedOnlineTranslation(key, targetLang) : null;
+      const hit = key ? getCachedOnlineTranslation(key, targetLang, sourceLang) : null;
       if (hit) cachedSents[key] = hit;
     }
     setOnlineHindiMap(cachedSents);
@@ -197,15 +231,16 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     for (const p of offlineParagraphs) {
       for (const w of p.words) {
         if (!w.clean) continue;
-        const hit = getCachedOnlineWordTranslation(w.clean, targetLang);
+        const hit = getCachedOnlineWordTranslation(w.clean, targetLang, sourceLang);
         if (hit) cachedWords[w.clean] = hit;
       }
     }
     setOnlineWordMap(cachedWords);
+    setOnlineRomanMap({});
     setSelectedWord(null);
     setIsLookingUpWord(false);
     wordLookupSeqRef.current += 1;
-  }, [targetLang, offlineParagraphs, offlineLines, stop]);
+  }, [targetLang, sourceLang, offlineParagraphs, offlineLines, stop]);
 
   // Fetch sentence translations first (never flood the API with wrapped lines unless line mode is open)
   useEffect(() => {
@@ -232,7 +267,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 
     const controller = new AbortController();
     setIsEnhancingOnline(true);
-    translateSentencesOnline(uniqueSentences, controller.signal, targetLang)
+    translateSentencesOnline(uniqueSentences, controller.signal, targetLang, sourceLang)
       .then((map) => {
         if (!controller.signal.aborted && Object.keys(map).length > 0) {
           setOnlineHindiMap((prev) => ({ ...prev, ...map }));
@@ -245,7 +280,15 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
       });
 
     return () => controller.abort();
-  }, [preferOnline, offlineParagraphs, offlineLines, showLineMode, targetLang, onlineRetryNonce]);
+  }, [
+    preferOnline,
+    offlineParagraphs,
+    offlineLines,
+    showLineMode,
+    targetLang,
+    sourceLang,
+    onlineRetryNonce,
+  ]);
 
   // Only batch-fetch word meanings when the user actually opens the Words drawer
   // (avoids starving sentence translations with 40+ concurrent API calls on load)
@@ -254,7 +297,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     const missingSet = new Set<string>();
     for (const p of offlineParagraphs) {
       for (const w of p.words) {
-        if (w.clean && (!isHindi || !w.foundInDict) && !onlineWordMap[w.clean]) {
+        if (w.clean && (!useLocalDict || !w.foundInDict) && !onlineWordMap[w.clean]) {
           missingSet.add(w.clean);
         }
       }
@@ -263,20 +306,28 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     if (missingWords.length === 0) return;
 
     const controller = new AbortController();
-    translateWordsOnline(missingWords, controller.signal, targetLang).then((map) => {
+    translateWordsOnline(missingWords, controller.signal, targetLang, sourceLang).then((map) => {
       if (!controller.signal.aborted && Object.keys(map).length > 0) {
         setOnlineWordMap((prev) => ({ ...prev, ...map }));
       }
     });
     return () => controller.abort();
-  }, [preferOnline, showWordsDrawer, offlineParagraphs, isHindi, targetLang]);
+  }, [preferOnline, showWordsDrawer, offlineParagraphs, useLocalDict, targetLang, sourceLang]);
 
   const enrichWordToken = useCallback(
     (w: WordToken): WordToken => {
-      const localPron = w.pron ? transliterateDevanagari(w.pron, targetLang) : w.pron;
+      const rm = w.clean ? onlineRomanMap[w.clean] : undefined;
+      const basePron =
+        !isEnglishSource && rm
+          ? sourceWordToDevanagari(w.clean, sourceLang, rm)
+          : w.pron;
+      const localPron = basePron ? transliterateDevanagari(basePron, targetLang) : basePron;
       if (!w.clean) return { ...w, pron: localPron };
+      if ((sourceLang as string) === (targetLang as string)) {
+        return { ...w, pron: localPron, hindi: w.clean, foundInDict: true };
+      }
       const onlineMeaning = onlineWordMap[w.clean];
-      if (isHindi) {
+      if (useLocalDict) {
         if (w.foundInDict) return w;
         if (onlineMeaning) {
           return { ...w, hindi: onlineMeaning, foundInDict: true };
@@ -288,13 +339,16 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
       }
       return { ...w, pron: localPron, hindi: '', foundInDict: false };
     },
-    [isHindi, onlineWordMap, targetLang]
+    [isEnglishSource, onlineRomanMap, onlineWordMap, sourceLang, targetLang, useLocalDict]
   );
 
   const paragraphs: TranslatedParagraph[] = useMemo(() => {
-    const hasWordUpdates = !isHindi || Object.keys(onlineWordMap).length > 0;
+    const hasWordUpdates =
+      !useLocalDict ||
+      Object.keys(onlineWordMap).length > 0 ||
+      Object.keys(onlineRomanMap).length > 0;
     const hasOnlineSents = Object.keys(onlineHindiMap).length > 0;
-    if (!preferOnline && isHindi && !hasWordUpdates && !hasOnlineSents) {
+    if (!preferOnline && useLocalDict && !hasWordUpdates && !hasOnlineSents) {
       return offlineParagraphs;
     }
     return offlineParagraphs.map((para) => {
@@ -303,8 +357,12 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         const updatedWords = hasWordUpdates ? s.words.map(enrichWordToken) : s.words;
         return {
           ...s,
-          // NEVER leak Hindi sentence text when user selected another language (e.g. Tamil)!
-          hindi: isHindi ? translated || s.hindi : translated || '',
+          // NEVER leak English->Hindi offline text when source != English or target != Hindi!
+          hindi: useLocalDict
+            ? translated || s.hindi
+            : (sourceLang as string) === (targetLang as string)
+              ? s.english
+              : translated || '',
           words: updatedWords,
         };
       });
@@ -327,29 +385,56 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         hindi: updatedSentences.map((s) => s.hindi).filter(Boolean).join(' '),
       };
     });
-  }, [enrichWordToken, isHindi, offlineParagraphs, onlineHindiMap, onlineWordMap, preferOnline, targetLang]);
+  }, [
+    enrichWordToken,
+    offlineParagraphs,
+    onlineHindiMap,
+    onlineRomanMap,
+    onlineWordMap,
+    preferOnline,
+    sourceLang,
+    targetLang,
+    useLocalDict,
+  ]);
 
   const lines: TranslatedLine[] = useMemo(() => {
-    const hasWordUpdates = !isHindi || Object.keys(onlineWordMap).length > 0;
-    if (!preferOnline && isHindi) return offlineLines;
+    const hasWordUpdates =
+      !useLocalDict ||
+      Object.keys(onlineWordMap).length > 0 ||
+      Object.keys(onlineRomanMap).length > 0;
+    if (!preferOnline && useLocalDict) return offlineLines;
     return offlineLines.map((l) => {
       const translated = onlineHindiMap[normKey(l.english)];
       return {
         ...l,
         pronunciation: transliterateDevanagari(l.pronunciation, targetLang),
-        // NEVER leak Hindi line text when user selected another language!
-        hindi: isHindi ? translated || l.hindi : translated || '',
+        hindi: useLocalDict
+          ? translated || l.hindi
+          : (sourceLang as string) === (targetLang as string)
+            ? l.english
+            : translated || '',
         words: hasWordUpdates ? l.words.map(enrichWordToken) : l.words,
       };
     });
-  }, [enrichWordToken, isHindi, offlineLines, onlineHindiMap, onlineWordMap, preferOnline, targetLang]);
+  }, [
+    enrichWordToken,
+    offlineLines,
+    onlineHindiMap,
+    onlineRomanMap,
+    onlineWordMap,
+    preferOnline,
+    sourceLang,
+    targetLang,
+    useLocalDict,
+  ]);
 
   const hasOnlineEnhanced = showLineMode
     ? lines.some((l) => Boolean(onlineHindiMap[normKey(l.english)]))
     : paragraphs.some((p) => p.sentences.some((s) => Boolean(onlineHindiMap[normKey(s.english)])));
 
   const hasMissingTargetTranslations =
-    !isHindi &&
+    !useLocalDict &&
+    (sourceLang as string) !== (targetLang as string) &&
     (showLineMode
       ? lines.some((l) => !l.hindi.trim())
       : paragraphs.some((p) => p.sentences.some((s) => !s.hindi.trim())));
@@ -584,7 +669,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const resolveTranslationsForSpeech = async (
     forLineMode: boolean
   ): Promise<{ hindiBlocks: string[]; hindiSentences: string[][] }> => {
-    if (isHindi) {
+    if (useLocalDict) {
       return {
         hindiBlocks: forLineMode ? lines.map((l) => l.hindi) : paragraphs.map((p) => p.hindi),
         hindiSentences: forLineMode
@@ -602,7 +687,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     if (missing.length > 0 && preferOnline) {
       setIsEnhancingOnline(true);
       try {
-        const fetched = await translateSentencesOnline(missing, undefined, targetLang);
+        const fetched = await translateSentencesOnline(missing, undefined, targetLang, sourceLang);
         if (Object.keys(fetched).length > 0) {
           mergedMap = { ...onlineHindiMap, ...fetched };
           setOnlineHindiMap((prev) => ({ ...prev, ...fetched }));
@@ -632,10 +717,11 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const handlePlayFullPage = async (modeOverride?: SpeechMode) => {
     unlockOnlineAudio();
     const reqLang = targetLang;
+    const reqSrc = sourceLang;
     const effectiveMode = modeOverride ?? speechMode;
-    if (!isHindi && effectiveMode !== 'en' && hasMissingTargetTranslations && preferOnline) {
+    if (!useLocalDict && effectiveMode !== 'en' && hasMissingTargetTranslations && preferOnline) {
       const { hindiBlocks, hindiSentences } = await resolveTranslationsForSpeech(showLineMode);
-      if (targetLangRef.current !== reqLang) return;
+      if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
       playChapter(currentSpeechBlocks, hindiBlocks, modeOverride, hindiSentences);
       return;
     }
@@ -645,9 +731,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const handleResumeHere = async () => {
     unlockOnlineAudio();
     const reqLang = targetLang;
-    if (!isHindi && speechMode !== 'en' && hasMissingTargetTranslations && preferOnline) {
+    const reqSrc = sourceLang;
+    if (!useLocalDict && speechMode !== 'en' && hasMissingTargetTranslations && preferOnline) {
       const { hindiBlocks, hindiSentences } = await resolveTranslationsForSpeech(showLineMode);
-      if (targetLangRef.current !== reqLang) return;
+      if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
       resume(currentSpeechBlocks, hindiBlocks, hindiSentences);
       return;
     }
@@ -662,33 +749,35 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   ) => {
     unlockOnlineAudio();
     const reqLang = targetLang;
+    const reqSrc = sourceLang;
     let targetText = existingTarget;
-    if (!isHindi && !targetText.trim() && preferOnline) {
+    if (!useLocalDict && !targetText.trim() && preferOnline) {
       const key = normKey(english);
       setIsEnhancingOnline(true);
       try {
-        const fetched = await translateSentencesOnline([key], undefined, reqLang);
-        if (targetLangRef.current !== reqLang) return;
+        const fetched = await translateSentencesOnline([key], undefined, reqLang, reqSrc);
+        if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
         if (fetched[key]) {
           targetText = fetched[key];
           setOnlineHindiMap((prev) => ({ ...prev, ...fetched }));
         }
       } finally {
-        if (targetLangRef.current === reqLang) {
+        if (targetLangRef.current === reqLang && sourceLangRef.current === reqSrc) {
           setIsEnhancingOnline(false);
         }
       }
     }
-    if (targetLangRef.current !== reqLang) return;
+    if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
     speakLine(english, blockIdx, targetText, forceBoth);
   };
 
   const handleSpeakAllTranslation = async () => {
     unlockOnlineAudio();
     const reqLang = targetLang;
-    if (!isHindi && hasMissingTargetTranslations && preferOnline) {
+    const reqSrc = sourceLang;
+    if (!useLocalDict && hasMissingTargetTranslations && preferOnline) {
       const { hindiBlocks } = await resolveTranslationsForSpeech(false);
-      if (targetLangRef.current !== reqLang) return;
+      if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
       speakHindiBlock(hindiBlocks.filter(Boolean).join(' '));
       return;
     }
@@ -704,14 +793,33 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     setSelectedWordLoc(loc ?? null);
     const reqSeq = ++wordLookupSeqRef.current;
     const reqLang = targetLang;
+    const reqSrc = sourceLang;
     if (resolvedToken.clean) {
-      speakWord(resolvedToken.clean);
+      const targetClean = resolvedToken.clean;
+      speakWord(targetClean);
+
+      if (needsOnlineRoman && preferOnline && !onlineRomanMap[targetClean]) {
+        fetchWordRomanizationOnline(targetClean, reqSrc).then((rm) => {
+          if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
+          if (!rm) return;
+          setOnlineRomanMap((prev) => ({ ...prev, [targetClean]: rm }));
+          const betterPron = transliterateDevanagari(
+            sourceWordToDevanagari(targetClean, reqSrc, rm),
+            reqLang
+          );
+          if (wordLookupSeqRef.current === reqSeq && betterPron) {
+            setSelectedWord((curr) =>
+              curr && curr.clean === targetClean ? { ...curr, pron: betterPron } : curr
+            );
+          }
+        });
+      }
+
       if (!resolvedToken.foundInDict && preferOnline) {
-        const targetClean = resolvedToken.clean;
         setIsLookingUpWord(true);
-        translateWordOnline(targetClean, undefined, reqLang)
+        translateWordOnline(targetClean, undefined, reqLang, reqSrc)
           .then((meaning) => {
-            if (targetLangRef.current !== reqLang) return;
+            if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
             if (meaning) {
               setOnlineWordMap((prev) => ({ ...prev, [targetClean]: meaning }));
               if (wordLookupSeqRef.current === reqSeq) {
@@ -758,9 +866,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   }, [paragraphs]);
 
   return (
-    <div ref={readerContainerRef} className="space-y-2.5 pb-12">
+    <div ref={readerContainerRef} className="w-full max-w-full min-w-0 overflow-x-hidden space-y-2.5 pb-12">
       {/* Compact Mobile Top Controls */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-3 space-y-2.5">
+      <section className="rounded-2xl border border-slate-200 bg-white p-2.5 sm:p-3 space-y-2.5 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -806,6 +914,36 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Detected Source Language Badge + 1-Tap Override */}
+        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="font-semibold text-slate-600 shrink-0">पाठ की भाषा:</span>
+            <span className="font-bold text-blue-800 truncate">
+              {srcInfo.labelHi}
+              {srcInfo.nativeName !== srcInfo.labelHi ? ` (${srcInfo.nativeName})` : ''}
+            </span>
+          </div>
+          {onChangeSourceLang && (
+            <select
+              aria-label="पाठ की भाषा बदलें"
+              value={sourceLang}
+              onChange={(e) => onChangeSourceLang(e.target.value as SourceLangCode)}
+              className="h-7 w-full sm:w-auto max-w-full min-w-0 rounded-md border border-slate-300 bg-white px-1.5 text-[10px] font-semibold text-slate-800 focus:border-blue-700 focus:outline-none"
+            >
+              {SOURCE_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.labelHi} ({l.nativeName})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        {sourceNotice && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[10px] leading-relaxed font-medium text-amber-950">
+            {sourceNotice}
+          </p>
+        )}
 
         {/* Audio & Pause/Resume/Restart Controls Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
@@ -899,12 +1037,12 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         {/* Speech Mode (English / Hindi Explain / Both) Row */}
         {speechSupported && (
           <div className="space-y-1 border-t border-slate-100 pt-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-slate-600">सुनने की भाषा:</span>
-              <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 flex-1 max-w-[270px] sm:max-w-[420px]">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2 min-w-0">
+              <span className="text-[11px] font-semibold text-slate-600 shrink-0">सुनने की भाषा:</span>
+              <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 w-full sm:flex-1 sm:max-w-[420px] min-w-0">
                 {[
                   { id: 'both' as SpeechMode, label: `1 लाइन + ${langInfo.labelHi}` },
-                  { id: 'en' as SpeechMode, label: 'सिर्फ़ इंग्लिश' },
+                  { id: 'en' as SpeechMode, label: `सिर्फ़ ${srcInfo.labelHi}` },
                   { id: 'hi' as SpeechMode, label: `सिर्फ़ ${langInfo.labelHi}` },
                 ].map((m) => (
                   <button
@@ -916,7 +1054,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         handlePlayFullPage(m.id);
                       }
                     }}
-                    className={`rounded-md px-1.5 py-1 text-[10px] font-semibold whitespace-nowrap ${
+                    className={`rounded-md px-1 py-1.5 text-[10px] leading-tight text-center font-semibold break-words min-w-0 ${
                       speechMode === m.id
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600'
@@ -928,17 +1066,17 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               </div>
             </div>
             {speechMode !== 'hi' && (preferOnline || voices.length > 0) && (
-              <div className="flex items-center justify-between gap-2 pt-0.5">
-                <span className="text-[10px] font-semibold text-slate-600 whitespace-nowrap">
-                  इंग्लिश आवाज़:
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2 pt-0.5 min-w-0">
+                <span className="text-[10px] font-semibold text-slate-600 shrink-0">
+                  {srcInfo.labelHi} आवाज़:
                 </span>
-                <div className="flex items-center gap-1.5 flex-1 max-w-[270px] sm:max-w-[420px]">
+                <div className="flex items-center gap-1.5 w-full sm:flex-1 sm:max-w-[420px] min-w-0">
                   <select
                     value={voiceName}
                     onChange={(e) => setVoiceName(e.target.value)}
-                    className="h-7 flex-1 min-w-0 rounded-md border border-slate-200 bg-white px-2 text-[10px] font-medium text-slate-800 focus:border-blue-700 focus:outline-none"
+                    className="h-7 flex-1 min-w-0 w-full rounded-md border border-slate-200 bg-white px-2 text-[10px] font-medium text-slate-800 focus:border-blue-700 focus:outline-none"
                   >
-                    {preferOnline && (
+                    {preferOnline && isEnglishSource && (
                       <>
                         <option value={ONLINE_EN_IN_VOICE_ID}>
                           ऑनलाइन भारतीय इंग्लिश (स्वतः)
@@ -948,6 +1086,13 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         </option>
                       </>
                     )}
+                    {preferOnline && !isEnglishSource && sourceHasOnlineTts && (
+                      <option value={ONLINE_EN_IN_VOICE_ID}>
+                        {sourceLang === 'sa'
+                          ? 'ऑनलाइन देवनागरी आवाज़ (स्वतः)'
+                          : `ऑनलाइन साफ़ ${srcInfo.labelHi} आवाज़ (स्वतः)`}
+                      </option>
+                    )}
                     {voices.map((v) => (
                       <option key={v.name} value={v.name}>
                         {v.name} {v.localService ? '(फ़ोन ऑफ़लाइन)' : '(फ़ोन ऑनलाइन)'}
@@ -956,7 +1101,13 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                   </select>
                   <button
                     type="button"
-                    onClick={() => speakEnglishTest('Hello, this is clear English reading voice.')}
+                    onClick={() =>
+                      speakEnglishTest(
+                        isEnglishSource
+                          ? 'Hello, this is clear English reading voice.'
+                          : srcInfo.testPhrase
+                      )
+                    }
                     className="inline-flex h-7 items-center rounded-md border border-blue-300 bg-blue-50 px-2 text-[10px] font-semibold text-blue-900 hover:bg-blue-100 whitespace-nowrap shrink-0"
                   >
                     टेस्ट
@@ -966,15 +1117,15 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             )}
             {speechMode !== 'en' &&
               ((preferOnline && langInfo.onlineTtsCode) || hindiVoices.length > 0) && (
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <span className="text-[10px] font-semibold text-slate-600 whitespace-nowrap">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2 pt-0.5 min-w-0">
+                  <span className="text-[10px] font-semibold text-slate-600 shrink-0">
                     {langInfo.labelHi} आवाज़:
                   </span>
-                  <div className="flex items-center gap-1.5 flex-1 max-w-[270px] sm:max-w-[420px]">
+                  <div className="flex items-center gap-1.5 w-full sm:flex-1 sm:max-w-[420px] min-w-0">
                     <select
                       value={hindiVoiceName}
                       onChange={(e) => setHindiVoiceName(e.target.value)}
-                      className="h-7 flex-1 min-w-0 rounded-md border border-slate-200 bg-white px-2 text-[10px] font-medium text-slate-800 focus:border-blue-700 focus:outline-none"
+                      className="h-7 flex-1 min-w-0 w-full rounded-md border border-slate-200 bg-white px-2 text-[10px] font-medium text-slate-800 focus:border-blue-700 focus:outline-none"
                     >
                       {preferOnline && langInfo.onlineTtsCode && (
                         <option value={ONLINE_HINDI_VOICE_ID}>
@@ -1142,8 +1293,8 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               {isPaused
                 ? 'लाल डॉट वाली जगह पर पढ़ना रोका गया है — "यहीं से आगे सुनें" दबाकर वहीं से शुरू करें।'
                 : activePhase === 'hi'
-                  ? `अभी ${langInfo.labelHi} में समझा रहा है (हरी हाईलाइट लाइन) — इसके बाद अगली इंग्लिश लाइन चलेगी।`
-                  : `अभी इंग्लिश लाइन पढ़ रहा है (नीली लाइन) — इसके तुरंत बाद इसका ${langInfo.labelHi} अर्थ सुनाया जाएगा।`}
+                  ? `अभी ${langInfo.labelHi} में समझा रहा है (हरी हाईलाइट लाइन) — इसके बाद अगली ${srcInfo.labelHi} लाइन चलेगी।`
+                  : `अभी ${srcInfo.labelHi} लाइन पढ़ रहा है (नीली लाइन) — इसके तुरंत बाद इसका ${langInfo.labelHi} अर्थ सुनाया जाएगा।`}
             </span>
           </div>
         )}
@@ -1187,14 +1338,21 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
       {selectedWord && selectedWord.clean && (
         <section className="rounded-2xl border border-blue-200 bg-blue-50/90 p-3 space-y-2">
           {(() => {
-            const practice = splitWordForPractice(selectedWord.clean);
+            const practice = isEnglishSource
+              ? splitWordForPractice(selectedWord.clean)
+              : { chunksEn: [] as string[], chunksPron: [] as string[] };
             const isTicked = tickedSet.has(selectedWord.clean.toLowerCase());
             return (
               <>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-baseline gap-1.5 text-sm">
-                      <span className="font-bold text-slate-900">{selectedWord.clean}</span>
+                      <span
+                        dir={srcInfo.rtl ? 'rtl' : undefined}
+                        className="font-bold text-slate-900"
+                      >
+                        {selectedWord.clean}
+                      </span>
                       <span className="text-slate-400">·</span>
                       <span
                         dir={pronIsRtl ? 'rtl' : undefined}
@@ -1214,7 +1372,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         <span className="text-xs font-semibold text-blue-700">अर्थ खोज रहे हैं...</span>
                       ) : (
                         <span className="text-xs font-semibold text-amber-800">
-                          {isHindi
+                          {useLocalDict
                             ? 'ऑफ़लाइन शब्दकोश में नहीं'
                             : preferOnline
                               ? `${langInfo.labelHi} अर्थ अभी उपलब्ध नहीं`
@@ -1269,6 +1427,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           word: selectedWord.clean,
                           pron: selectedWord.pron,
                           hindi: selectedWord.hindi,
+                          sourceLang,
                         })
                       }
                       aria-label="शब्द सहेजें"
@@ -1322,6 +1481,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                       onClick={async () => {
                         unlockOnlineAudio();
                         const reqLang = targetLang;
+                        const reqSrc = sourceLang;
                         const reqSeq = ++wordLookupSeqRef.current;
                         const targetClean = selectedWord.clean;
                         let meaning = selectedWord.hindi;
@@ -1331,12 +1491,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           const fetched = await translateWordOnline(
                             targetClean,
                             undefined,
-                            reqLang
+                            reqLang,
+                            reqSrc
                           );
                           if (wordLookupSeqRef.current === reqSeq) {
                             setIsLookingUpWord(false);
                           }
-                          if (targetLangRef.current !== reqLang) return;
+                          if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc)
+                            return;
                           if (fetched) {
                             meaning = fetched;
                             found = true;
@@ -1404,10 +1566,20 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           onClick={async () => {
                             unlockOnlineAudio();
                             const reqLang = targetLang;
-                            if (!isHindi && speechMode !== 'en' && hasMissingTargetTranslations && preferOnline) {
+                            const reqSrc = sourceLang;
+                            if (
+                              !useLocalDict &&
+                              speechMode !== 'en' &&
+                              hasMissingTargetTranslations &&
+                              preferOnline
+                            ) {
                               const { hindiBlocks, hindiSentences } =
                                 await resolveTranslationsForSpeech(showLineMode);
-                              if (targetLangRef.current !== reqLang) return;
+                              if (
+                                targetLangRef.current !== reqLang ||
+                                sourceLangRef.current !== reqSrc
+                              )
+                                return;
                               playFrom(
                                 currentSpeechBlocks,
                                 selectedWordLoc.blockIndex,
@@ -1531,20 +1703,40 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               e.preventDefault();
               const q = wordSearchQuery.trim();
               if (!q) return;
-              const tok = enrichWordToken(lookupSingleWord(q));
+              const reqLang = targetLang;
+              const reqSrc = sourceLang;
+              const tok = enrichWordToken(lookupSingleSourceWord(q, reqSrc));
               setSelectedWord(tok);
               setSelectedWordLoc(null);
-              const reqLang = targetLang;
               const reqSeq = ++wordLookupSeqRef.current;
               if (tok.clean) {
                 speakWord(tok.clean);
+
+                if (needsOnlineRoman && preferOnline && !onlineRomanMap[tok.clean]) {
+                  fetchWordRomanizationOnline(tok.clean, reqSrc).then((rm) => {
+                    if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc)
+                      return;
+                    if (!rm) return;
+                    setOnlineRomanMap((prev) => ({ ...prev, [tok.clean]: rm }));
+                    const betterPron = transliterateDevanagari(
+                      sourceWordToDevanagari(tok.clean, reqSrc, rm),
+                      reqLang
+                    );
+                    if (wordLookupSeqRef.current === reqSeq && betterPron) {
+                      setSelectedWord((curr) =>
+                        curr && curr.clean === tok.clean ? { ...curr, pron: betterPron } : curr
+                      );
+                    }
+                  });
+                }
+
                 if (!tok.foundInDict && preferOnline) {
                   setIsLookingUpWord(true);
-                  const onlineHi = await translateWordOnline(tok.clean, undefined, reqLang);
+                  const onlineHi = await translateWordOnline(tok.clean, undefined, reqLang, reqSrc);
                   if (wordLookupSeqRef.current === reqSeq) {
                     setIsLookingUpWord(false);
                   }
-                  if (targetLangRef.current !== reqLang) return;
+                  if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
                   if (onlineHi) {
                     setOnlineWordMap((prev) => ({ ...prev, [tok.clean]: onlineHi }));
                     if (wordLookupSeqRef.current === reqSeq) {
@@ -1566,9 +1758,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
+                dir={srcInfo.rtl ? 'rtl' : undefined}
                 value={wordSearchQuery}
                 onChange={(e) => setWordSearchQuery(e.target.value)}
-                placeholder={`कोई भी स्पेलिंग लिखकर ${langInfo.labelHi} अर्थ देखें...`}
+                placeholder={`${srcInfo.labelHi} का कोई भी शब्द लिखकर ${langInfo.labelHi} अर्थ देखें...`}
                 className="h-8 w-full rounded-lg border border-slate-300 bg-slate-50 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:bg-white focus:outline-none"
               />
             </div>
@@ -1587,7 +1780,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 onClick={() => handleWordClick(token)}
                 className="flex flex-col items-start rounded-lg border border-slate-200 bg-slate-50 p-2 text-left hover:border-blue-300"
               >
-                <span className="text-xs font-bold text-slate-900 truncate w-full">{token.clean}</span>
+                <span
+                  dir={srcInfo.rtl ? 'rtl' : undefined}
+                  className={`text-xs font-bold text-slate-900 truncate w-full ${
+                    srcInfo.rtl ? 'text-right' : ''
+                  }`}
+                >
+                  {token.clean}
+                </span>
                 <span
                   dir={pronIsRtl ? 'rtl' : undefined}
                   className="text-[11px] font-medium text-blue-700 truncate w-full"
@@ -1602,7 +1802,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 >
                   {token.foundInDict
                     ? token.hindi
-                    : isHindi
+                    : useLocalDict
                       ? 'शब्दकोश में नहीं'
                       : preferOnline
                         ? 'टैप करके खोजें'
@@ -1617,10 +1817,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
       {/* DEFAULT: WHOLE PARAGRAPH MOBILE READER WITH MOVING COLORED LINE & DOT MARKER */}
       {!showLineMode && (
         <>
-          <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-200/80 p-1">
+          <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-200/80 p-1 w-full min-w-0">
             {[
               { id: 'all', label: 'तीनों साथ' },
-              { id: 'english', label: 'इंग्लिश' },
+              { id: 'english', label: srcInfo.labelHi },
               { id: 'pron', label: 'कैसे पढ़ें' },
               { id: 'hindi', label: `${langInfo.labelHi} अर्थ` },
             ].map((tab) => (
@@ -1628,7 +1828,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setActivePane(tab.id as ReaderPane)}
-                className={`rounded-lg py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                className={`rounded-lg px-1 py-1.5 text-[10px] sm:text-[11px] leading-tight text-center font-semibold transition-colors break-words min-w-0 ${
                   activePane === tab.id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
                 }`}
               >
@@ -1637,18 +1837,18 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             ))}
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3.5">
+          <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-3.5 space-y-3.5 w-full min-w-0">
             {(activePane === 'all' || activePane === 'english') && (
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-[11px] font-semibold text-slate-500">
-                  1. इंग्लिश पाठ — फ़ोटो जैसी हूबहू लाइनें (शब्द पर टैप करें)
+                  1. {srcInfo.labelHi} पाठ (शब्द पर टैप करें)
                 </h2>
-                <div className="mt-2 space-y-3">
+                <div className="mt-2 space-y-2.5">
                   {paragraphs.map((para, pIdx) => {
                     const baseLineNum = paragraphLineOffsets[pIdx] || 0;
 
                     return (
-                      <div key={para.id} className="space-y-1">
+                      <div key={para.id} className="space-y-1.5">
                         {para.photoLines.map((pLine, lIdx) => {
                           const displayLineNo = String(baseLineNum + lIdx + 1).padStart(2, '0');
                           const isCurrentActiveLine =
@@ -1658,12 +1858,17 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                             <div
                               key={pLine.id}
                               ref={isCurrentActiveLine ? activeSentenceRef : undefined}
-                              className="flex items-baseline gap-1.5 overflow-x-auto"
+                              className="flex items-start gap-1.5 w-full min-w-0"
                             >
-                              <span className="w-[20px] shrink-0 font-mono text-[10px] font-semibold text-slate-400 tabular-nums select-none">
+                              <span className="w-[20px] pt-[3px] shrink-0 font-mono text-[10px] font-semibold text-slate-400 tabular-nums select-none">
                                 {displayLineNo}
                               </span>
-                              <div className="inline-flex items-baseline gap-[0.22em] whitespace-nowrap text-[length:var(--pg-en-size,13px)] leading-[1.65] text-slate-900">
+                              <div
+                                dir={srcInfo.rtl ? 'rtl' : undefined}
+                                className={`flex flex-1 min-w-0 flex-wrap items-baseline gap-x-[0.28em] gap-y-0.5 text-[14px] sm:text-[16px] leading-[1.65] text-slate-900 break-words ${
+                                  srcInfo.rtl ? 'justify-start text-right' : ''
+                                }`}
+                              >
                                 {pLine.tokens.map((span, wIdx) => {
                                   const { token, sentenceIndex, charStart, charEnd } = span;
                                   const isActiveSentence =
@@ -1698,7 +1903,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                                   return (
                                     <span
                                       key={`${pLine.id}-w-${wIdx}`}
-                                      className={`inline-flex items-baseline whitespace-nowrap rounded-sm ${
+                                      className={`inline-flex items-baseline max-w-full break-words rounded-sm ${
                                         isActiveSentence
                                           ? isPaused
                                             ? 'bg-rose-100/90 text-rose-950'
@@ -1729,7 +1934,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                                             charOffset: Math.max(0, charStart),
                                           })
                                         }
-                                        className={`inline rounded px-[2px] font-semibold whitespace-nowrap transition-colors ${
+                                        className={`inline rounded px-[2px] font-semibold max-w-full break-words text-left transition-colors ${
                                           isWordSelected
                                             ? 'bg-blue-700 text-white'
                                             : isSpokenWord
@@ -1782,14 +1987,16 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                             <div
                               key={`${pLine.id}-pron`}
                               ref={isCurrentActivePronLine ? activePronRef : undefined}
-                              className="flex items-baseline gap-1.5 overflow-x-auto"
+                              className="flex items-start gap-1.5 w-full min-w-0"
                             >
-                              <span className="w-[20px] shrink-0 font-mono text-[10px] font-semibold text-blue-400 tabular-nums select-none">
+                              <span className="w-[20px] pt-[3px] shrink-0 font-mono text-[10px] font-semibold text-blue-400 tabular-nums select-none">
                                 {displayLineNo}
                               </span>
                               <div
                                 dir={pronIsRtl ? 'rtl' : undefined}
-                                className="inline-flex items-baseline gap-[0.24em] whitespace-nowrap text-[length:var(--pg-pron-size,13px)] font-medium leading-[1.65] text-blue-950"
+                                className={`flex flex-1 min-w-0 flex-wrap items-baseline gap-x-[0.28em] gap-y-0.5 text-[14px] sm:text-[16px] font-medium leading-[1.65] text-blue-950 break-words ${
+                                  pronIsRtl ? 'justify-start text-right' : ''
+                                }`}
                               >
                                 {pLine.tokens.map((span, wIdx) => {
                                   const { token, sentenceIndex, charStart, charEnd } = span;
@@ -1826,7 +2033,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                                   return (
                                     <span
                                       key={`${pLine.id}-pw-${wIdx}`}
-                                      className={`inline-flex items-baseline whitespace-nowrap rounded-sm px-[1px] ${
+                                      className={`inline-flex items-baseline max-w-full break-words rounded-sm px-[1px] ${
                                         isSpokenWord
                                           ? 'bg-amber-300 text-slate-950 font-semibold'
                                           : isActiveSentence
@@ -1860,9 +2067,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 
             {(activePane === 'all' || activePane === 'hindi') && (
               <div className={activePane === 'all' ? 'border-t border-slate-100 pt-3' : ''}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <h2 className="text-[11px] font-semibold text-emerald-700 truncate">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1 min-w-0">
+                    <h2 className="text-[11px] font-semibold text-emerald-700">
                       3. {langInfo.labelHi} अनुवाद (पूरे वाक्य का अर्थ)
                     </h2>
                     {preferOnline && (
@@ -1875,7 +2082,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {preferOnline && !isEnhancingOnline && hasMissingTargetTranslations && (
                       <button
                         type="button"
@@ -1982,20 +2189,25 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     : 'border-slate-200'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between min-w-0">
                   <div className="space-y-1 flex-1 min-w-0">
-                    <div className="flex items-baseline gap-1 overflow-x-auto">
+                    <div className="flex items-start gap-1.5 w-full min-w-0">
                       {isMarkerHere && (
                         <span
-                          className={`inline-block self-center mr-0.5 h-2 w-2 rounded-full shrink-0 ${
+                          className={`inline-block mt-2 mr-0.5 h-2 w-2 rounded-full shrink-0 ${
                             isPaused ? 'bg-rose-600' : 'bg-emerald-600'
                           }`}
                         />
                       )}
-                      <span className="mr-0.5 font-mono text-[10px] font-semibold text-slate-400 tabular-nums shrink-0">
+                      <span className="pt-[3px] font-mono text-[10px] font-semibold text-slate-400 tabular-nums shrink-0">
                         {String(index + 1).padStart(2, '0')}
                       </span>
-                      <div className="inline-flex items-baseline gap-[0.22em] whitespace-nowrap font-semibold text-[length:var(--pg-line-en-size,13px)] text-slate-900">
+                      <div
+                        dir={srcInfo.rtl ? 'rtl' : undefined}
+                        className={`flex flex-1 min-w-0 flex-wrap items-baseline gap-x-[0.26em] gap-y-0.5 font-semibold text-[14px] sm:text-[15px] text-slate-900 break-words ${
+                          srcInfo.rtl ? 'justify-start text-right' : ''
+                        }`}
+                      >
                         {line.words.map((token, wIdx) => (
                           <button
                             key={`${line.id}-lw-${wIdx}`}
@@ -2003,7 +2215,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                             onClick={() =>
                               handleWordClick(token, { blockIndex: index, charOffset: 0 })
                             }
-                            className="rounded px-[2px] whitespace-nowrap hover:bg-blue-100"
+                            className="rounded px-[2px] text-left break-words hover:bg-blue-100"
                           >
                             {token.raw}
                           </button>
@@ -2012,7 +2224,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     </div>
                     <p
                       dir={pronIsRtl ? 'rtl' : undefined}
-                      className={`overflow-x-auto whitespace-nowrap text-[length:var(--pg-line-pron-size,12px)] font-medium text-blue-900 ${
+                      className={`text-[13px] font-medium leading-relaxed text-blue-900 break-words ${
                         pronIsRtl ? 'text-right' : ''
                       }`}
                     >
@@ -2020,7 +2232,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     </p>
                     <p
                       dir={langInfo.rtl ? 'rtl' : undefined}
-                      className={`text-xs font-semibold text-emerald-900 ${
+                      className={`text-xs font-semibold leading-relaxed text-emerald-900 break-words ${
                         langInfo.rtl ? 'text-right' : ''
                       }`}
                     >
@@ -2046,14 +2258,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     </p>
                   </div>
                   {speechSupported && (
-                    <div className="flex flex-col items-end gap-1 shrink-0">
+                    <div className="flex flex-row sm:flex-col items-center sm:items-end gap-1.5 shrink-0 pt-1 sm:pt-0">
                       <button
                         type="button"
                         onClick={() =>
                           handleSpeakSingleSentence(line.english, index, line.hindi, true)
                         }
-                        aria-label={`यह 1 लाइन इंग्लिश और ${langInfo.labelHi} में सुनें`}
-                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-[10px] font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                        aria-label={`यह 1 लाइन ${srcInfo.labelHi} और ${langInfo.labelHi} में सुनें`}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-[10px] font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
                       >
                         <Volume2 className="h-3.5 w-3.5" />
                         सुनें+{langInfo.labelHi}
@@ -2063,10 +2275,20 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         onClick={async () => {
                           unlockOnlineAudio();
                           const reqLang = targetLang;
-                          if (!isHindi && speechMode !== 'en' && hasMissingTargetTranslations && preferOnline) {
+                          const reqSrc = sourceLang;
+                          if (
+                            !useLocalDict &&
+                            speechMode !== 'en' &&
+                            hasMissingTargetTranslations &&
+                            preferOnline
+                          ) {
                             const { hindiBlocks, hindiSentences } =
                               await resolveTranslationsForSpeech(true);
-                            if (targetLangRef.current !== reqLang) return;
+                            if (
+                              targetLangRef.current !== reqLang ||
+                              sourceLangRef.current !== reqSrc
+                            )
+                              return;
                             playFrom(
                               lines.map((l) => l.english),
                               index,

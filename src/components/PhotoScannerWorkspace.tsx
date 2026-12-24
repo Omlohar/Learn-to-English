@@ -12,13 +12,20 @@ import {
   Upload,
 } from 'lucide-react';
 import { SAMPLE_CHAPTERS, SampleChapter, generateSampleBookPhotoDataUrl } from '../data/samples';
-import { TargetLangCode, getTargetLanguage } from '../engine/languages';
+import {
+  SourceLangCode,
+  SourceLangSelection,
+  TargetLangCode,
+  getSourceLanguage,
+  getTargetLanguage,
+} from '../engine/languages';
 import {
   CropRegion,
   PreprocessMode,
   rotateImageDataUrl,
-  runSmartOfflineOCR,
+  runSmartMultilingualOCR,
 } from '../engine/ocr';
+import { detectLanguageFromText, detectLanguageOnline } from '../engine/sourceDetect';
 
 interface PhotoScannerWorkspaceProps {
   onOpenCamera: () => void;
@@ -26,8 +33,16 @@ interface PhotoScannerWorkspaceProps {
   pendingAutoScan: boolean;
   onClearPendingAutoScan: () => void;
   onImageSelected: (dataUrl: string | null, autoScan?: boolean) => void;
-  onChapterReady: (title: string, rawText: string, source: 'camera' | 'upload' | 'text' | 'sample') => void;
+  onChapterReady: (
+    title: string,
+    rawText: string,
+    source: 'camera' | 'upload' | 'text' | 'sample',
+    detectedLang?: SourceLangCode,
+    noticeHi?: string
+  ) => void;
   targetLang?: TargetLangCode;
+  sourceSelection?: SourceLangSelection;
+  preferOnline?: boolean;
 }
 
 type InputSubTab = 'photo' | 'samples' | 'paste';
@@ -61,8 +76,12 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   onImageSelected,
   onChapterReady,
   targetLang = 'hi',
+  sourceSelection = 'auto',
+  preferOnline = false,
 }) => {
   const langInfo = getTargetLanguage(targetLang);
+  const srcSelectionLabel =
+    sourceSelection === 'auto' ? 'ऑटो पहचान' : getSourceLanguage(sourceSelection).labelHi;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSourceRef = useRef<'camera' | 'upload'>('camera');
   const [subTab, setSubTab] = useState<InputSubTab>('photo');
@@ -73,6 +92,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   const [cropTrim, setCropTrim] = useState<CropTrim>(DEFAULT_TRIM);
   const [autoScanOnPhoto, setAutoScanOnPhoto] = useState<boolean>(true);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [isDetectingText, setIsDetectingText] = useState<boolean>(false);
   const [ocrProgress, setOcrProgress] = useState<number>(0);
   const [ocrStatus, setOcrStatus] = useState<string>('');
   const [ocrError, setOcrError] = useState<string>('');
@@ -80,6 +100,8 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
     confidence: number;
     text: string;
     source: 'camera' | 'upload';
+    detectedLang: SourceLangCode;
+    noticeHi?: string;
   } | null>(null);
   const [manualTitle, setManualTitle] = useState<string>('');
   const [manualText, setManualText] = useState<string>('');
@@ -139,40 +161,58 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
 
       try {
         const cropRegion = trimToCropRegion(trim);
-        const { text, confidence, dictRatio } = await runSmartOfflineOCR(
-          imgSrc,
-          {
-            rotationDeg: rot,
-            mode,
-            crop: cropRegion,
-          },
-          (pct, label) => {
-            setOcrProgress(pct);
-            setOcrStatus(label);
-          }
-        );
+        const effectiveSelection: SourceLangSelection =
+          sourceSelection === 'auto' && !preferOnline ? 'en' : sourceSelection;
+        const { text, confidence, dictRatio, detectedLang, noticeHi, offlineFallbackUsed } =
+          await runSmartMultilingualOCR(
+            imgSrc,
+            effectiveSelection,
+            (pct, label) => {
+              setOcrProgress(pct);
+              setOcrStatus(label);
+            },
+            {
+              rotationDeg: rot,
+              mode,
+              crop: cropRegion,
+            }
+          );
 
         const cleanText = text.trim();
-        if (!cleanText || cleanText.length < 3) {
+        if (!cleanText || cleanText.length < 2) {
           setOcrError(
-            'फ़ोटो में साफ़ इंग्लिश शब्द नहीं मिल सके। कृपया फ़ोटो घुमाएँ, केवल टेक्स्ट वाला हिस्सा क्रॉप करें, या "डार्क फ़ोटो" मोड से स्कैन करें।'
+            'फ़ोटो में साफ़ शब्द नहीं मिल सके। कृपया फ़ोटो घुमाएँ, केवल टेक्स्ट वाला हिस्सा क्रॉप करें, या ऊपर से सही भाषा चुनकर दोबारा स्कैन करें।'
           );
           return;
         }
 
-        // Only pause for manual review if both confidence and dictionary-word match are genuinely very low
-        if (confidence > 0 && confidence < 52 && dictRatio < 0.35) {
+        const resolvedNotice =
+          sourceSelection === 'auto' && !preferOnline && !noticeHi
+            ? 'ऑफ़लाइन मोड में इंग्लिश OCR चला — दूसरी भाषाओं की फ़ोटो के लिए "ऑटो / ऑनलाइन" चुनें।'
+            : offlineFallbackUsed
+              ? noticeHi
+              : noticeHi;
+
+        const isLatinEn = detectedLang === 'en';
+        // Only pause for manual review when confidence is genuinely very low
+        if (
+          confidence > 0 &&
+          ((isLatinEn && confidence < 52 && dictRatio < 0.35) ||
+            (!isLatinEn && confidence < 42))
+        ) {
           setLowConfidenceDraft({
             confidence,
             text: cleanText,
             source: sourceType,
+            detectedLang,
+            noticeHi: resolvedNotice,
           });
           return;
         }
 
         const firstLine = cleanText.split('\n')[0]?.trim() || 'स्कैन किया गया अध्याय';
         const title = firstLine.length > 36 ? `${firstLine.slice(0, 36)}...` : firstLine;
-        onChapterReady(title, cleanText, sourceType);
+        onChapterReady(title, cleanText, sourceType, detectedLang, resolvedNotice);
       } catch (err) {
         const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
         setOcrError(
@@ -182,7 +222,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         setIsProcessing(false);
       }
     },
-    [isProcessing, onChapterReady]
+    [isProcessing, onChapterReady, preferOnline, sourceSelection]
   );
 
   useEffect(() => {
@@ -243,11 +283,27 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
     }
   };
 
-  const handleManualSubmit = (e: React.FormEvent) => {
+  const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = manualText.trim();
-    if (!trimmed) return;
-    onChapterReady(manualTitle.trim() || 'मेरा इंग्लिश पाठ', trimmed, 'text');
+    if (!trimmed || isDetectingText) return;
+
+    let detected: SourceLangCode = sourceSelection === 'auto' ? 'en' : sourceSelection;
+    if (sourceSelection === 'auto') {
+      const localDet = detectLanguageFromText(trimmed);
+      detected = localDet.lang;
+      if (preferOnline && localDet.confidence !== 'high') {
+        setIsDetectingText(true);
+        try {
+          const onlineDet = await detectLanguageOnline(trimmed);
+          if (onlineDet) detected = onlineDet;
+        } finally {
+          setIsDetectingText(false);
+        }
+      }
+    }
+    const label = getSourceLanguage(detected).labelHi;
+    onChapterReady(manualTitle.trim() || `मेरा ${label} पाठ`, trimmed, 'text', detected);
   };
 
   const updateTrim = (side: keyof CropTrim, val: number) => {
@@ -270,11 +326,19 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       {/* Compact Action Card */}
       <section className="rounded-2xl border border-slate-200 bg-white p-3.5">
         <p className="text-[11px] font-semibold text-emerald-700">
-          28 भाषाएँ · बिना API खर्च · फ़ोन ऑफ़लाइन मोड
+          29 भाषाएँ · संस्कृत व ऑटो-डिटेक्ट · बिना API खर्च
         </p>
         <h1 className="font-display mt-0.5 text-base font-bold text-slate-900">
-          किताब की फ़ोटो लें, तुरंत पढ़ना व {langInfo.labelHi} अर्थ देखें
+          किसी भी भाषा की फ़ोटो लें, तुरंत पढ़ना व {langInfo.labelHi} अर्थ देखें
         </h1>
+        {sourceSelection !== 'en' && (
+          <p className="mt-1 text-[10px] text-slate-500">
+            पाठ मोड: <strong className="text-blue-800">{srcSelectionLabel}</strong>
+            {sourceSelection === 'auto'
+              ? ' — फ़ोटो की भाषा अपने आप पहचानी जाएगी।'
+              : ' — गैर-इंग्लिश फ़ोटो के लिए पहली बार नेट से छोटा OCR पैक डाउनलोड होगा।'}
+          </p>
+        )}
 
         <div className="mt-3 grid grid-cols-2 gap-2">
           <button
@@ -440,7 +504,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                     type="button"
                     disabled={isProcessing}
                     onClick={() => setPreprocessMode('auto')}
-                    className={`rounded-lg py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`rounded-lg py-1.5 px-0.5 text-[10px] leading-tight text-center font-semibold transition-colors ${
                       preprocessMode === 'auto'
                         ? 'bg-white text-blue-800 shadow-xs'
                         : 'text-slate-600'
@@ -452,7 +516,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                     type="button"
                     disabled={isProcessing}
                     onClick={() => setPreprocessMode('grayscale')}
-                    className={`rounded-lg py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`rounded-lg py-1.5 px-0.5 text-[10px] leading-tight text-center font-semibold transition-colors ${
                       preprocessMode === 'grayscale'
                         ? 'bg-white text-blue-800 shadow-xs'
                         : 'text-slate-600'
@@ -464,7 +528,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                     type="button"
                     disabled={isProcessing}
                     onClick={() => setPreprocessMode('adaptive')}
-                    className={`rounded-lg py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`rounded-lg py-1.5 px-0.5 text-[10px] leading-tight text-center font-semibold transition-colors ${
                       preprocessMode === 'adaptive'
                         ? 'bg-white text-blue-800 shadow-xs'
                         : 'text-slate-600'
@@ -476,7 +540,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                     type="button"
                     disabled={isProcessing}
                     onClick={() => setPreprocessMode('invert')}
-                    className={`rounded-lg py-1.5 text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                    className={`rounded-lg py-1.5 px-0.5 text-[10px] leading-tight text-center font-semibold transition-colors ${
                       preprocessMode === 'invert'
                         ? 'bg-white text-blue-800 shadow-xs'
                         : 'text-slate-600'
@@ -608,7 +672,13 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         const firstLine = txt.split('\n')[0]?.trim() || 'स्कैन किया गया पाठ';
                         const title =
                           firstLine.length > 36 ? `${firstLine.slice(0, 36)}...` : firstLine;
-                        onChapterReady(title, txt, lowConfidenceDraft.source);
+                        onChapterReady(
+                          title,
+                          txt,
+                          lowConfidenceDraft.source,
+                          lowConfidenceDraft.detectedLang,
+                          lowConfidenceDraft.noticeHi
+                        );
                       }}
                       className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
                     >
@@ -713,7 +783,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onChapterReady(sample.titleHi, sample.text, 'sample')}
+                onClick={() => onChapterReady(sample.titleHi, sample.text, 'sample', 'en')}
                 className="inline-flex min-h-[38px] items-center rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 shrink-0"
               >
                 पढ़ें
@@ -741,16 +811,16 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             value={manualText}
             onChange={(e) => setManualText(e.target.value)}
             rows={6}
-            placeholder="पूरा इंग्लिश पैराग्राफ यहाँ लिखें या पेस्ट करें..."
+            placeholder="इंग्लिश, संस्कृत या किसी भी विश्व भाषा का पैराग्राफ यहाँ पेस्ट करें (भाषा ऑटो पहचान ली जाएगी)..."
             className="w-full rounded-xl border border-slate-300 p-3 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
           />
 
           <button
             type="submit"
-            disabled={!manualText.trim()}
+            disabled={!manualText.trim() || isDetectingText}
             className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
           >
-            पूरा पैराग्राफ एक साथ पढ़ें
+            {isDetectingText ? 'भाषा पहचान रहे हैं...' : 'पूरा पैराग्राफ एक साथ पढ़ें'}
           </button>
         </form>
       )}

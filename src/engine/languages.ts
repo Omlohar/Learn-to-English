@@ -11,7 +11,8 @@ export type IndianLangCode =
   | 'ur'
   | 'ne'
   | 'or'
-  | 'as';
+  | 'as'
+  | 'sa';
 
 export type WorldLangCode =
   | 'es'
@@ -31,6 +32,17 @@ export type WorldLangCode =
   | 'fa';
 
 export type TargetLangCode = IndianLangCode | WorldLangCode;
+export type SourceLangCode = 'en' | 'sa' | WorldLangCode;
+export type SourceLangSelection = 'auto' | SourceLangCode;
+export type ScriptFamily =
+  | 'latin'
+  | 'devanagari'
+  | 'arabic'
+  | 'cyrillic'
+  | 'han'
+  | 'japanese'
+  | 'korean'
+  | 'thai';
 
 export interface TargetLanguageInfo {
   code: TargetLangCode;
@@ -52,6 +64,22 @@ export interface TargetLanguageInfo {
   offlineHintHi: string;
 }
 
+export interface SourceLanguageInfo {
+  code: SourceLangCode;
+  category: 'core' | 'world';
+  labelHi: string;
+  nativeName: string;
+  ttsLang: string;
+  onlineTtsCode: string | null;
+  tesseractLang: string;
+  scriptFamily: ScriptFamily;
+  rtl: boolean;
+  spaceless: boolean;
+  voicePattern: RegExp;
+  testPhrase: string;
+  offlineHintHi: string;
+}
+
 export const INDIAN_LANGUAGES: TargetLanguageInfo[] = [
   {
     code: 'hi',
@@ -67,6 +95,21 @@ export const INDIAN_LANGUAGES: TargetLanguageInfo[] = [
     voicePattern: /hindi|हिन्दी|हिंदी/i,
     testPhrase: 'नमस्ते, यह साफ़ हिंदी आवाज़ की जाँच है।',
     offlineHintHi: 'Hindi (India)',
+  },
+  {
+    code: 'sa',
+    category: 'india',
+    labelHi: 'संस्कृत',
+    nativeName: 'संस्कृतम्',
+    ttsLang: 'sa-IN',
+    onlineTtsCode: null,
+    scriptRegex: /[\u0900-\u097F]/,
+    isDevanagari: true,
+    translitPronToOwnScript: true,
+    rtl: false,
+    voicePattern: /sanskrit|संस्कृत/i,
+    testPhrase: 'नमस्ते, संस्कृतभाषायाः अध्ययनं सरलम् अस्ति।',
+    offlineHintHi: 'Sanskrit / Hindi (India)',
   },
   {
     code: 'mr',
@@ -490,14 +533,114 @@ export const WORLD_LANGUAGES: TargetLanguageInfo[] = [
 
 export const ALL_LANGUAGES: TargetLanguageInfo[] = [...INDIAN_LANGUAGES, ...WORLD_LANGUAGES];
 
+export const SOURCE_LANGUAGES: SourceLanguageInfo[] = [
+  {
+    code: 'en',
+    category: 'core',
+    labelHi: 'इंग्लिश',
+    nativeName: 'English',
+    ttsLang: 'en-IN',
+    onlineTtsCode: 'en-IN',
+    tesseractLang: 'eng',
+    scriptFamily: 'latin',
+    rtl: false,
+    spaceless: false,
+    voicePattern: /english/i,
+    testPhrase: 'Hello, this is a clear English voice test.',
+    offlineHintHi: 'English (India / US)',
+  },
+  {
+    code: 'sa',
+    category: 'core',
+    labelHi: 'संस्कृत',
+    nativeName: 'संस्कृतम्',
+    ttsLang: 'sa-IN',
+    onlineTtsCode: null,
+    tesseractLang: 'san',
+    scriptFamily: 'devanagari',
+    rtl: false,
+    spaceless: false,
+    voicePattern: /sanskrit|संस्कृत|hindi|हिन्दी|हिंदी/i,
+    testPhrase: 'विद्या ददाति विनयम्।',
+    offlineHintHi: 'Sanskrit / Hindi (India)',
+  },
+  ...WORLD_LANGUAGES.map((w) => ({
+    code: w.code as SourceLangCode,
+    category: 'world' as const,
+    labelHi: w.labelHi,
+    nativeName: w.nativeName,
+    ttsLang: w.ttsLang,
+    onlineTtsCode: w.onlineTtsCode,
+    tesseractLang:
+      w.code === 'es'
+        ? 'spa'
+        : w.code === 'fr'
+          ? 'fra'
+          : w.code === 'de'
+            ? 'deu'
+            : w.code === 'pt'
+              ? 'por'
+              : w.code === 'ru'
+                ? 'rus'
+                : w.code === 'ar'
+                  ? 'ara'
+                  : w.code === 'tr'
+                    ? 'tur'
+                    : w.code === 'it'
+                      ? 'ita'
+                      : w.code === 'zh-CN'
+                        ? 'chi_sim'
+                        : w.code === 'ja'
+                          ? 'jpn'
+                          : w.code === 'ko'
+                            ? 'kor'
+                            : w.code === 'id'
+                              ? 'ind'
+                              : w.code === 'vi'
+                                ? 'vie'
+                                : w.code === 'th'
+                                  ? 'tha'
+                                  : 'fas',
+    scriptFamily: (
+      w.code === 'ru'
+        ? 'cyrillic'
+        : w.code === 'ar' || w.code === 'fa'
+          ? 'arabic'
+          : w.code === 'zh-CN'
+            ? 'han'
+            : w.code === 'ja'
+              ? 'japanese'
+              : w.code === 'ko'
+                ? 'korean'
+                : w.code === 'th'
+                  ? 'thai'
+                  : 'latin'
+    ) as ScriptFamily,
+    rtl: w.rtl,
+    spaceless: w.code === 'zh-CN' || w.code === 'ja' || w.code === 'th',
+    voicePattern: w.voicePattern,
+    testPhrase: w.testPhrase,
+    offlineHintHi: w.offlineHintHi,
+  })),
+];
+
 const LANG_STORAGE_KEY = 'padhoguide_target_lang_v1';
+const SOURCE_LANG_STORAGE_KEY = 'padhoguide_source_lang_v1';
 
 export function getTargetLanguage(code: TargetLangCode): TargetLanguageInfo {
   return ALL_LANGUAGES.find((l) => l.code === code) || INDIAN_LANGUAGES[0];
 }
 
+export function getSourceLanguage(code: SourceLangCode): SourceLanguageInfo {
+  return SOURCE_LANGUAGES.find((l) => l.code === code) || SOURCE_LANGUAGES[0];
+}
+
 export function isValidTargetLang(value: string | null | undefined): value is TargetLangCode {
   return Boolean(value && ALL_LANGUAGES.some((l) => l.code === value));
+}
+
+export function isValidSourceLang(value: string | null | undefined): value is SourceLangCode {
+  return Boolean(value && SOURCE_LANGUAGES.some((l) => l.code === value));
 }
 
 export function loadSavedTargetLang(): TargetLangCode {
@@ -515,6 +658,26 @@ export function saveTargetLang(code: TargetLangCode): void {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(LANG_STORAGE_KEY, code);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadSavedSourceLang(): SourceLangSelection {
+  if (typeof window === 'undefined') return 'auto';
+  try {
+    const saved = localStorage.getItem(SOURCE_LANG_STORAGE_KEY);
+    if (saved === 'auto' || isValidSourceLang(saved)) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'auto';
+}
+
+export function saveSourceLang(code: SourceLangSelection): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(SOURCE_LANG_STORAGE_KEY, code);
   } catch {
     // ignore storage errors
   }
@@ -546,5 +709,21 @@ export function isTargetLanguageVoice(v: SpeechSynthesisVoice, code: TargetLangC
   }
   if (code === 'hi' && (lang === 'hin' || lang.startsWith('hin-'))) return true;
   if (code === 'or' && (lang === 'ori' || lang.startsWith('ori-'))) return true;
+  if (code === 'sa' && (lang === 'san' || lang.startsWith('san-'))) return true;
   return !lang.startsWith('en') && info.voicePattern.test(v.name);
+}
+
+export function isSourceLanguageVoice(v: SpeechSynthesisVoice, code: SourceLangCode): boolean {
+  if (code === 'en') {
+    return v.lang.toLowerCase().startsWith('en');
+  }
+  if (code === 'sa') {
+    const lang = v.lang.toLowerCase().replace('_', '-');
+    if (lang === 'sa' || lang.startsWith('sa-') || lang === 'san' || lang.startsWith('san-')) {
+      return true;
+    }
+    // Allow Devanagari Hindi voice as fallback only for reading Sanskrit script aloud
+    return lang === 'hi' || lang.startsWith('hi-') || lang === 'hin' || /sanskrit|संस्कृत/i.test(v.name);
+  }
+  return isTargetLanguageVoice(v, code);
 }

@@ -1,9 +1,16 @@
-import { TargetLangCode, getTargetLanguage, matchesLanguageScript } from './languages';
+import {
+  SourceLangCode,
+  TargetLangCode,
+  getTargetLanguage,
+  matchesLanguageScript,
+} from './languages';
+import { normalizeSourceLookupWord } from './foreignPhonetics';
 
 /**
  * Keyless browser-side online translation (zero API keys, zero backend).
  * Primary: Google Translate GTX endpoint (with automatic 429/error cooldown).
- * Fallback: MyMemory public API (CORS `*`, verified HTTP 200 across all 28 languages).
+ * Fallback: MyMemory public API (CORS `*`).
+ * Supports 17 source languages (English, Sanskrit, 15 World) -> 29 target languages (14 Indian + 15 World).
  * Caches verified native-script results in localStorage for future offline reads.
  */
 
@@ -12,33 +19,37 @@ const HINDI_WORD_CACHE_KEY = 'padhoguide_word_hi_cache_v1';
 const MAX_CACHE_ENTRIES = 350;
 const MAX_WORD_CACHE_ENTRIES = 1500;
 
-const sentCaches = new Map<TargetLangCode, Map<string, string>>();
-const wordCaches = new Map<TargetLangCode, Map<string, string>>();
+const sentCaches = new Map<string, Map<string, string>>();
+const wordCaches = new Map<string, Map<string, string>>();
+const romanCache = new Map<string, string>();
 
 // Short cooldown if Google GTX rate-limits (HTTP 429) so we switch immediately to MyMemory
 let gtxCooldownUntil = 0;
 
-function sentenceCacheKey(lang: TargetLangCode): string {
-  return lang === 'hi' ? HINDI_CACHE_KEY : `padhoguide_online_${lang}_cache_v1`;
+function sentenceCacheKey(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): string {
+  if (sourceLang === 'en') {
+    return lang === 'hi' ? HINDI_CACHE_KEY : `padhoguide_online_${lang}_cache_v1`;
+  }
+  return `padhoguide_online_${sourceLang}_${lang}_cache_v1`;
 }
 
-function wordCacheKey(lang: TargetLangCode): string {
-  return lang === 'hi' ? HINDI_WORD_CACHE_KEY : `padhoguide_word_${lang}_cache_v1`;
+function wordCacheKey(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): string {
+  if (sourceLang === 'en') {
+    return lang === 'hi' ? HINDI_WORD_CACHE_KEY : `padhoguide_word_${lang}_cache_v1`;
+  }
+  return `padhoguide_word_${sourceLang}_${lang}_cache_v1`;
 }
 
 function normalizeSentenceKey(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim();
 }
 
-function normalizeLookupWord(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/[’‘]/g, "'")
-    .replace(/^[^a-z0-9'-]+|[^a-z0-9'-]+$/g, '');
+function normalizeLookupWord(raw: string, sourceLang: SourceLangCode = 'en'): string {
+  return normalizeSourceLookupWord(raw, sourceLang);
 }
 
 function isBadTranslationString(text: string): boolean {
-  return /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE|PLEASE SELECT TWO/i.test(text);
+  return /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE|PLEASE SELECT TWO|^\s*0\s*मी\s*\(/i.test(text);
 }
 
 function isValidTargetText(
@@ -61,14 +72,15 @@ function isValidTargetText(
   return true;
 }
 
-function getSentCache(lang: TargetLangCode): Map<string, string> {
-  const existing = sentCaches.get(lang);
+function getSentCache(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): Map<string, string> {
+  const mapId = `${sourceLang}->${lang}`;
+  const existing = sentCaches.get(mapId);
   if (existing) return existing;
   const map = new Map<string, string>();
-  sentCaches.set(lang, map);
+  sentCaches.set(mapId, map);
   if (typeof window !== 'undefined') {
     try {
-      const raw = localStorage.getItem(sentenceCacheKey(lang));
+      const raw = localStorage.getItem(sentenceCacheKey(lang, sourceLang));
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, string>;
         for (const [k, v] of Object.entries(parsed)) {
@@ -84,33 +96,34 @@ function getSentCache(lang: TargetLangCode): Map<string, string> {
   return map;
 }
 
-function saveSentCache(lang: TargetLangCode): void {
+function saveSentCache(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): void {
   if (typeof window === 'undefined') return;
-  const map = sentCaches.get(lang);
+  const map = sentCaches.get(`${sourceLang}->${lang}`);
   if (!map) return;
   try {
     const entries = Array.from(map.entries()).slice(-MAX_CACHE_ENTRIES);
     const obj: Record<string, string> = {};
     for (const [k, v] of entries) obj[k] = v;
-    localStorage.setItem(sentenceCacheKey(lang), JSON.stringify(obj));
+    localStorage.setItem(sentenceCacheKey(lang, sourceLang), JSON.stringify(obj));
   } catch {
     // ignore storage quota errors
   }
 }
 
-function getWordCache(lang: TargetLangCode): Map<string, string> {
-  const existing = wordCaches.get(lang);
+function getWordCache(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): Map<string, string> {
+  const mapId = `${sourceLang}->${lang}`;
+  const existing = wordCaches.get(mapId);
   if (existing) return existing;
   const map = new Map<string, string>();
-  wordCaches.set(lang, map);
+  wordCaches.set(mapId, map);
   if (typeof window !== 'undefined') {
     try {
-      const raw = localStorage.getItem(wordCacheKey(lang));
+      const raw = localStorage.getItem(wordCacheKey(lang, sourceLang));
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, string>;
         for (const [k, v] of Object.entries(parsed)) {
           if (typeof v === 'string' && isValidTargetText(v, lang)) {
-            map.set(normalizeLookupWord(k), v.trim());
+            map.set(normalizeLookupWord(k, sourceLang), v.trim());
           }
         }
       }
@@ -121,15 +134,15 @@ function getWordCache(lang: TargetLangCode): Map<string, string> {
   return map;
 }
 
-function saveWordCache(lang: TargetLangCode): void {
+function saveWordCache(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): void {
   if (typeof window === 'undefined') return;
-  const map = wordCaches.get(lang);
+  const map = wordCaches.get(`${sourceLang}->${lang}`);
   if (!map) return;
   try {
     const entries = Array.from(map.entries()).slice(-MAX_WORD_CACHE_ENTRIES);
     const obj: Record<string, string> = {};
     for (const [k, v] of entries) obj[k] = v;
-    localStorage.setItem(wordCacheKey(lang), JSON.stringify(obj));
+    localStorage.setItem(wordCacheKey(lang, sourceLang), JSON.stringify(obj));
   } catch {
     // ignore storage quota errors
   }
@@ -137,28 +150,30 @@ function saveWordCache(lang: TargetLangCode): void {
 
 export function getCachedOnlineTranslation(
   englishSentence: string,
-  targetLang: TargetLangCode = 'hi'
+  targetLang: TargetLangCode = 'hi',
+  sourceLang: SourceLangCode = 'en'
 ): string | null {
   const key = normalizeSentenceKey(englishSentence);
   if (!key) return null;
-  return getSentCache(targetLang).get(key) || null;
+  return getSentCache(targetLang, sourceLang).get(key) || null;
 }
 
 export function getCachedOnlineHindi(englishSentence: string): string | null {
-  return getCachedOnlineTranslation(englishSentence, 'hi');
+  return getCachedOnlineTranslation(englishSentence, 'hi', 'en');
 }
 
 export function getCachedOnlineWordTranslation(
   word: string,
-  targetLang: TargetLangCode = 'hi'
+  targetLang: TargetLangCode = 'hi',
+  sourceLang: SourceLangCode = 'en'
 ): string | null {
-  const clean = normalizeLookupWord(word);
+  const clean = normalizeLookupWord(word, sourceLang);
   if (!clean) return null;
-  return getWordCache(targetLang).get(clean) || null;
+  return getWordCache(targetLang, sourceLang).get(clean) || null;
 }
 
 export function getCachedOnlineWordHindi(word: string): string | null {
-  return getCachedOnlineWordTranslation(word, 'hi');
+  return getCachedOnlineWordTranslation(word, 'hi', 'en');
 }
 
 async function fetchWithTimeout(
@@ -182,13 +197,14 @@ async function fetchWithTimeout(
 async function fetchGtxTranslation(
   text: string,
   targetLang: TargetLangCode,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
   if (Date.now() < gtxCooldownUntil) return null;
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
-      targetLang
-    )}&dt=t&q=${encodeURIComponent(text)}`;
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+      sourceLang
+    )}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(text)}`;
     const res = await fetchWithTimeout(url, 3200, externalSignal);
     if (res.status === 429 || res.status === 403) {
       gtxCooldownUntil = Date.now() + 60_000;
@@ -209,10 +225,55 @@ async function fetchGtxTranslation(
   }
 }
 
+/**
+ * Fetches online romanization (`dt=rm`) for non-Latin scripts (Chinese, Japanese, Korean, Arabic, Russian, Thai, Persian)
+ * so we can render readable Indian-script pronunciation.
+ */
+export async function fetchWordRomanizationOnline(
+  word: string,
+  sourceLang: SourceLangCode,
+  externalSignal?: AbortSignal
+): Promise<string | null> {
+  const clean = normalizeLookupWord(word, sourceLang);
+  if (!clean) return null;
+  const cacheKey = `${sourceLang}:${clean}`;
+  if (romanCache.has(cacheKey)) return romanCache.get(cacheKey) || null;
+  if (Date.now() < gtxCooldownUntil) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+      sourceLang
+    )}&tl=en&dt=rm&q=${encodeURIComponent(clean)}`;
+    const res = await fetchWithTimeout(url, 3000, externalSignal);
+    if (res.status === 429 || res.status === 403) {
+      gtxCooldownUntil = Date.now() + 60_000;
+      return null;
+    }
+    if (!res.ok) return null;
+    const data = await res.json();
+    const row = Array.isArray(data?.[0]) ? data[0][0] : null;
+    const rm =
+      Array.isArray(row) && typeof row[3] === 'string'
+        ? row[3].trim()
+        : Array.isArray(row) && typeof row[2] === 'string'
+          ? row[2].trim()
+          : '';
+    if (rm) {
+      romanCache.set(cacheKey, rm);
+      return rm;
+    }
+  } catch {
+    // Silent fallback to local script transliterator
+  }
+  return null;
+}
+
 async function fetchMyMemoryTranslation(
   text: string,
   targetLang: TargetLangCode,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
   const clean = normalizeSentenceKey(text);
   if (!clean) return null;
@@ -233,7 +294,7 @@ async function fetchMyMemoryTranslation(
     const out: string[] = [];
     for (const chunk of chunks) {
       if (externalSignal?.aborted) return null;
-      const part = await fetchMyMemoryTranslation(chunk, targetLang, externalSignal);
+      const part = await fetchMyMemoryTranslation(chunk, targetLang, externalSignal, sourceLang);
       if (!part) return null;
       out.push(part);
     }
@@ -242,7 +303,7 @@ async function fetchMyMemoryTranslation(
 
   const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
     clean
-  )}&langpair=en|${encodeURIComponent(targetLang)}`;
+  )}&langpair=${encodeURIComponent(sourceLang)}|${encodeURIComponent(targetLang)}`;
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (externalSignal?.aborted) return null;
@@ -361,18 +422,20 @@ async function fetchMyMemoryTranslation(
 async function fetchSingleTranslationReliable(
   text: string,
   targetLang: TargetLangCode,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
   const clean = normalizeSentenceKey(text);
   if (!clean) return null;
+  if ((sourceLang as string) === (targetLang as string)) return clean;
 
-  const gtx = await fetchGtxTranslation(clean, targetLang, externalSignal);
+  const gtx = await fetchGtxTranslation(clean, targetLang, externalSignal, sourceLang);
   if (isValidTargetText(gtx, targetLang, clean)) {
     return gtx.trim();
   }
   if (externalSignal?.aborted) return null;
 
-  const mm = await fetchMyMemoryTranslation(clean, targetLang, externalSignal);
+  const mm = await fetchMyMemoryTranslation(clean, targetLang, externalSignal, sourceLang);
   if (isValidTargetText(mm, targetLang, clean)) {
     return mm.trim();
   }
@@ -382,13 +445,15 @@ async function fetchSingleTranslationReliable(
 async function fetchWordDictionaryMeaning(
   word: string,
   targetLang: TargetLangCode,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
+  if ((sourceLang as string) === (targetLang as string)) return word;
   if (Date.now() >= gtxCooldownUntil) {
     try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
-        targetLang
-      )}&dt=t&dt=bd&q=${encodeURIComponent(word)}`;
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+        sourceLang
+      )}&tl=${encodeURIComponent(targetLang)}&dt=t&dt=bd&q=${encodeURIComponent(word)}`;
       const res = await fetchWithTimeout(url, 3200, externalSignal);
       if (res.status === 429 || res.status === 403) {
         gtxCooldownUntil = Date.now() + 60_000;
@@ -439,7 +504,7 @@ async function fetchWordDictionaryMeaning(
   if (externalSignal?.aborted) return null;
 
   // Fallback: MyMemory API for single word lookup
-  const mm = await fetchMyMemoryTranslation(word, targetLang, externalSignal);
+  const mm = await fetchMyMemoryTranslation(word, targetLang, externalSignal, sourceLang);
   if (isValidTargetText(mm, targetLang)) {
     return mm.replace(/[।.]+$/g, '').trim();
   }
@@ -447,18 +512,20 @@ async function fetchWordDictionaryMeaning(
 }
 
 /**
- * Fetches rich meaning for a single English word in the selected Indian language when online
+ * Fetches rich meaning for a single word in the selected target language when online
  * and stores it in localStorage so future offline reads also know the word.
  */
 export async function translateWordOnline(
   word: string,
   externalSignal?: AbortSignal,
-  targetLang: TargetLangCode = 'hi'
+  targetLang: TargetLangCode = 'hi',
+  sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
-  const clean = normalizeLookupWord(word);
+  const clean = normalizeLookupWord(word, sourceLang);
   if (!clean) return null;
+  if ((sourceLang as string) === (targetLang as string)) return clean;
 
-  const cache = getWordCache(targetLang);
+  const cache = getWordCache(targetLang, sourceLang);
   const cached = cache.get(clean);
   if (cached && isValidTargetText(cached, targetLang)) return cached;
 
@@ -467,10 +534,10 @@ export async function translateWordOnline(
   }
 
   try {
-    const meaning = await fetchWordDictionaryMeaning(clean, targetLang, externalSignal);
+    const meaning = await fetchWordDictionaryMeaning(clean, targetLang, externalSignal, sourceLang);
     if (isValidTargetText(meaning, targetLang)) {
       cache.set(clean, meaning.trim());
-      saveWordCache(targetLang);
+      saveWordCache(targetLang, sourceLang);
       return meaning.trim();
     }
   } catch {
@@ -481,21 +548,26 @@ export async function translateWordOnline(
 }
 
 /**
- * Batch-fetches meanings for words on a scanned page in the selected Indian language when online
+ * Batch-fetches meanings for words on a scanned page in the selected target language when online
  * and caches them permanently in localStorage for future offline use.
  */
 export async function translateWordsOnline(
   words: string[],
   externalSignal?: AbortSignal,
-  targetLang: TargetLangCode = 'hi'
+  targetLang: TargetLangCode = 'hi',
+  sourceLang: SourceLangCode = 'en'
 ): Promise<Record<string, string>> {
-  const cache = getWordCache(targetLang);
+  const cache = getWordCache(targetLang, sourceLang);
   const result: Record<string, string> = {};
   const missing: string[] = [];
 
   for (const raw of words) {
-    const clean = normalizeLookupWord(raw);
-    if (!clean || clean.length < 2 || /^\d+$/.test(clean)) continue;
+    const clean = normalizeLookupWord(raw, sourceLang);
+    if (!clean || (sourceLang === 'en' && clean.length < 2) || /^\d+$/.test(clean)) continue;
+    if ((sourceLang as string) === (targetLang as string)) {
+      result[clean] = clean;
+      continue;
+    }
     const cached = cache.get(clean);
     if (cached && isValidTargetText(cached, targetLang)) {
       result[clean] = cached;
@@ -520,7 +592,8 @@ export async function translateWordsOnline(
         const translatedBlock = await fetchGtxTranslation(
           batch.join('\n'),
           targetLang,
-          externalSignal
+          externalSignal,
+          sourceLang
         );
         if (translatedBlock) {
           const lines = translatedBlock
@@ -555,7 +628,7 @@ export async function translateWordsOnline(
       const settled = await Promise.all(
         slice.map(async (src) => ({
           src,
-          meaning: await fetchWordDictionaryMeaning(src, targetLang, externalSignal),
+          meaning: await fetchWordDictionaryMeaning(src, targetLang, externalSignal, sourceLang),
         }))
       );
       for (const { src, meaning } of settled) {
@@ -566,7 +639,7 @@ export async function translateWordsOnline(
       }
     }
 
-    saveWordCache(targetLang);
+    saveWordCache(targetLang, sourceLang);
   } catch {
     // Silent fallback
   }
@@ -575,22 +648,26 @@ export async function translateWordsOnline(
 }
 
 /**
- * Translates an array of English sentences to the selected Indian language when online.
- * Normalizes internal newlines so multi-line scanned photo paragraphs never break alignment.
- * Primary: Google GTX, automatic fallback: MyMemory API (verified HTTP 200 for all 13 languages).
+ * Translates an array of sentences from sourceLang (English, Sanskrit, or any of 15 World languages)
+ * to the selected targetLang (14 Indian including Sanskrit + 15 World languages).
  */
 export async function translateSentencesOnline(
   sentences: string[],
   externalSignal?: AbortSignal,
-  targetLang: TargetLangCode = 'hi'
+  targetLang: TargetLangCode = 'hi',
+  sourceLang: SourceLangCode = 'en'
 ): Promise<Record<string, string>> {
-  const cache = getSentCache(targetLang);
+  const cache = getSentCache(targetLang, sourceLang);
   const result: Record<string, string> = {};
   const missing: string[] = [];
 
   for (const raw of sentences) {
     const clean = normalizeSentenceKey(raw);
     if (!clean) continue;
+    if ((sourceLang as string) === (targetLang as string)) {
+      result[clean] = clean;
+      continue;
+    }
     const cached = cache.get(clean);
     if (cached && isValidTargetText(cached, targetLang, clean)) {
       result[clean] = cached;
@@ -616,7 +693,8 @@ export async function translateSentencesOnline(
         const translatedBlock = await fetchGtxTranslation(
           batch.join('\n'),
           targetLang,
-          externalSignal
+          externalSignal,
+          sourceLang
         );
         if (translatedBlock) {
           const lines = translatedBlock
@@ -650,7 +728,12 @@ export async function translateSentencesOnline(
       const settled = await Promise.all(
         slice.map(async (src) => ({
           src,
-          translated: await fetchSingleTranslationReliable(src, targetLang, externalSignal),
+          translated: await fetchSingleTranslationReliable(
+            src,
+            targetLang,
+            externalSignal,
+            sourceLang
+          ),
         }))
       );
       for (const { src, translated } of settled) {
@@ -661,7 +744,7 @@ export async function translateSentencesOnline(
       }
     }
 
-    saveSentCache(targetLang);
+    saveSentCache(targetLang, sourceLang);
   } catch {
     // Silent fallback
   }

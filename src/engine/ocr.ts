@@ -835,3 +835,357 @@ export function splitIntoParagraphs(rawText: string): string[] {
 
   return [cleaned];
 }
+
+export function cleanMultilingualOCRText(rawText: string): string {
+  if (!rawText) return '';
+  return rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/[_~^*©®™<>\\[\]{}]+/g, ' ')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export function splitIntoParagraphsForSource(rawText: string, sourceLang: import('./languages').SourceLangCode): string[] {
+  if (sourceLang === 'en') return splitIntoParagraphs(rawText);
+  const cleaned = cleanMultilingualOCRText(rawText);
+  if (!cleaned) return [];
+  const blocks = cleaned.split(/\n\s*\n/);
+  const paragraphs = blocks
+    .map((b) =>
+      b
+        .split(/\n/)
+        .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+        .filter(Boolean)
+        .join('\n')
+    )
+    .filter((p) => p.length >= 1);
+  return paragraphs.length > 0 ? paragraphs : [cleaned];
+}
+
+export function splitIntoReadableLinesForSource(rawText: string, sourceLang: import('./languages').SourceLangCode): string[] {
+  if (sourceLang === 'en') return splitIntoReadableLines(rawText);
+  const cleaned = cleanMultilingualOCRText(rawText);
+  if (!cleaned) return [];
+  return cleaned
+    .split(/\n+/)
+    .map((l) => l.replace(/[ \t]+/g, ' ').trim())
+    .filter((l) => l.length >= 1);
+}
+
+export interface AutoDetectOCRResult extends SmartOCRResult {
+  detectedLang: import('./languages').SourceLangCode;
+  detectionConfidence: 'high' | 'medium' | 'low';
+  offlineFallbackUsed?: boolean;
+  noticeHi?: string;
+}
+
+const REMOTE_TESSDATA_URL = 'https://tessdata.projectnaptha.com/4.0.0';
+
+function mapOsdScriptToFamily(scriptName: string): import('./languages').ScriptFamily {
+  const s = (scriptName || '').toLowerCase();
+  if (s.includes('devanagari')) return 'devanagari';
+  if (s.includes('arabic')) return 'arabic';
+  if (s.includes('cyrillic')) return 'cyrillic';
+  if (s.includes('japanese') || s.includes('hiragana') || s.includes('katakana')) return 'japanese';
+  if (s.includes('han') || s.includes('chinese')) return 'han';
+  if (s.includes('hangul') || s.includes('korean')) return 'korean';
+  if (s.includes('thai')) return 'thai';
+  return 'latin';
+}
+
+async function createRemoteLangWorker(
+  tesseractLang: string,
+  onProgress?: (progress: number, statusLabel: string) => void,
+  progressLabel = 'भाषा OCR डेटा लोड हो रहा है...'
+) {
+  const baseHref =
+    typeof document !== 'undefined' && document.baseURI
+      ? document.baseURI
+      : window.location.href;
+  const embeddedBundle =
+    typeof window !== 'undefined' ? window.__OFFLINE_OCR_BUNDLE__ : undefined;
+
+  let blobWorkerUrl: string | null = null;
+  let workerPath = new URL('ocr/worker.min.js', baseHref).href;
+  let corePath = new URL('ocr/core', baseHref).href;
+
+  if (embeddedBundle) {
+    const workerBlob = new Blob(
+      [embeddedBundle.coreCode, '\n', embeddedBundle.workerCode],
+      { type: 'application/javascript' }
+    );
+    blobWorkerUrl = URL.createObjectURL(workerBlob);
+    workerPath = blobWorkerUrl;
+    corePath = 'https://offline.local/core';
+  }
+
+  const worker = await createWorker(tesseractLang, OEM.LSTM_ONLY, {
+    workerPath,
+    corePath,
+    langPath: REMOTE_TESSDATA_URL,
+    cacheMethod: 'write',
+    workerBlobURL: false,
+    gzip: false,
+    logger: (msg: { status?: string; progress?: number }) => {
+      if (msg.status === 'recognizing text') {
+        const pct = Math.min(96, Math.max(30, Math.round((msg.progress || 0) * 100)));
+        onProgress?.(pct, `फ़ोटो पढ़ी जा रही है... ${pct}%`);
+      } else if (msg.status === 'loading language traineddata') {
+        onProgress?.(18, progressLabel);
+      }
+    },
+  });
+  return { worker, blobWorkerUrl };
+}
+
+/**
+ * Smart multi-language OCR with automatic script & language detection:
+ * - If sourceSelection === 'en': runs the fast 100% offline bundled English OCR.
+ * - If sourceSelection === 'auto':
+ *   1) When online, probes script via Tesseract OSD (`osd.traineddata`, cached after first use).
+ *   2) Runs matching script OCR (`eng` offline bundle for Latin, CDN-cached pack for Devanagari/Arabic/Cyrillic/CJK/Korean/Thai).
+ *   3) Detects exact language from extracted text (+ optional online `sl=auto` confirmation).
+ * - If sourceSelection is a specific non-English language: uses its Tesseract pack when online.
+ */
+export async function runSmartMultilingualOCR(
+  imageSrc: string,
+  sourceSelection: import('./languages').SourceLangSelection,
+  onProgress?: (progress: number, statusLabel: string) => void,
+  options: { rotationDeg?: 0 | 90 | 180 | 270; mode?: PreprocessMode; crop?: CropRegion } = {}
+): Promise<AutoDetectOCRResult> {
+  const { getSourceLanguage } = await import('./languages');
+  const {
+    detectLanguageFromText,
+    detectLanguageOnline,
+    getTesseractLangForScript,
+  } = await import('./sourceDetect');
+
+  const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+
+  // Fast path: explicit English -> 100% offline bundled engine
+  if (sourceSelection === 'en') {
+    const res = await runSmartOfflineOCR(imageSrc, options, onProgress);
+    return {
+      ...res,
+      detectedLang: 'en',
+      detectionConfidence: 'high',
+    };
+  }
+
+  // Offline guard for non-English / auto-detect
+  if (!isOnlineNow) {
+    const res = await runSmartOfflineOCR(imageSrc, options, onProgress);
+    const localDet = detectLanguageFromText(res.text);
+    return {
+      ...res,
+      detectedLang: sourceSelection === 'auto' ? localDet.lang : sourceSelection,
+      detectionConfidence: sourceSelection === 'auto' ? localDet.confidence : 'medium',
+      offlineFallbackUsed: true,
+      noticeHi:
+        'इंटरनेट बंद है — इसलिए फ़ोटो ऑफ़लाइन इंग्लिश OCR से स्कैन हुई। दूसरी भाषाओं की फ़ोटो के लिए पहली बार नेट चालू रखें।',
+    };
+  }
+
+  const rotationDeg = options.rotationDeg ?? 0;
+  const crop = options.crop;
+  const requestedMode = options.mode ?? 'auto';
+  const darkDetected =
+    requestedMode === 'auto' ? await isImagePredominantlyDark(imageSrc, crop) : false;
+  const activeMode: Exclude<PreprocessMode, 'auto'> =
+    requestedMode === 'auto' ? (darkDetected ? 'invert' : 'grayscale') : requestedMode;
+
+  onProgress?.(6, 'फ़ोटो साफ़ की जा रही है...');
+  const processed = await preprocessImageForOCR(imageSrc, {
+    rotationDeg,
+    mode: activeMode,
+    crop,
+  });
+
+  // Explicit non-English language selected
+  if (sourceSelection !== 'auto') {
+    const srcInfo = getSourceLanguage(sourceSelection);
+    onProgress?.(12, `${srcInfo.labelHi} OCR पैक तैयार हो रहा है...`);
+    let blobUrl: string | null = null;
+    try {
+      const { worker, blobWorkerUrl } = await createRemoteLangWorker(
+        srcInfo.tesseractLang,
+        onProgress,
+        `${srcInfo.labelHi} OCR डेटा पहली बार डाउनलोड हो रहा है...`
+      );
+      blobUrl = blobWorkerUrl;
+      try {
+        await worker.setParameters({
+          tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
+          user_defined_dpi: '300',
+        });
+        const ocr = await worker.recognize(processed);
+        const cleaned = cleanMultilingualOCRText(ocr.data.text || '');
+        const conf = Math.round(ocr.data.confidence || 0);
+        onProgress?.(100, 'पहचान पूरी हुई!');
+        return {
+          text: cleaned,
+          confidence: conf,
+          dictRatio: conf >= 70 ? 0.8 : 0.5,
+          usedMode: activeMode,
+          detectedLang: sourceSelection,
+          detectionConfidence: 'high',
+        };
+      } finally {
+        await worker.terminate();
+        if (blobUrl) URL.revokeObjectURL(blobUrl);
+      }
+    } catch {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      const fallback = await runSmartOfflineOCR(imageSrc, options, onProgress);
+      return {
+        ...fallback,
+        detectedLang: sourceSelection,
+        detectionConfidence: 'low',
+        offlineFallbackUsed: true,
+        noticeHi: `${srcInfo.labelHi} OCR पैक डाउनलोड नहीं हो पाया। इंटरनेट जाँचें या टेक्स्ट पेस्ट करें।`,
+      };
+    }
+  }
+
+  // AUTO-DETECT mode: Step 1 -> detect script family via Tesseract OSD
+  let detectedFamily: import('./languages').ScriptFamily = 'latin';
+  let osdBlobUrl: string | null = null;
+  try {
+    onProgress?.(10, 'फ़ोटो की भाषा/लिपि अपने आप पहचानी जा रही है...');
+    const { worker: osdWorker, blobWorkerUrl } = await createRemoteLangWorker(
+      'osd',
+      onProgress,
+      'ऑटो भाषा पहचान पैक लोड हो रहा है...'
+    );
+    osdBlobUrl = blobWorkerUrl;
+    try {
+      const osdRes = await osdWorker.detect(processed);
+      if (osdRes?.data?.script) {
+        detectedFamily = mapOsdScriptToFamily(osdRes.data.script);
+      }
+    } finally {
+      await osdWorker.terminate();
+      if (osdBlobUrl) URL.revokeObjectURL(osdBlobUrl);
+    }
+  } catch {
+    if (osdBlobUrl) URL.revokeObjectURL(osdBlobUrl);
+    detectedFamily = 'latin';
+  }
+
+  // Step 2 -> If Latin, run fast bundled English OCR first (also handles es/fr/de/pt/it/tr/id/vi well for language ID!)
+  if (detectedFamily === 'latin') {
+    const enRes = await runSmartOfflineOCR(imageSrc, options, onProgress);
+    const localDet = detectLanguageFromText(enRes.text);
+    const onlineDet = await detectLanguageOnline(enRes.text);
+    const finalLang = onlineDet || localDet.lang;
+
+    // If a non-English Latin language with diacritics was detected, re-run with its native Tesseract pack for sharper accents
+    if (finalLang !== 'en' && getSourceLanguage(finalLang).scriptFamily === 'latin') {
+      const langInfo = getSourceLanguage(finalLang);
+      let langBlobUrl: string | null = null;
+      try {
+        onProgress?.(55, `${langInfo.labelHi} भाषा पहचानी गई — साफ़ दोबारा स्कैन...`);
+        const { worker, blobWorkerUrl } = await createRemoteLangWorker(
+          langInfo.tesseractLang,
+          onProgress,
+          `${langInfo.labelHi} अक्षर पैक लोड हो रहा है...`
+        );
+        langBlobUrl = blobWorkerUrl;
+        try {
+          await worker.setParameters({
+            tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
+            user_defined_dpi: '300',
+          });
+          const refined = await worker.recognize(processed);
+          const cleaned = cleanMultilingualOCRText(refined.data.text || '');
+          if (cleaned.length >= Math.max(3, Math.floor(enRes.text.length * 0.6))) {
+            onProgress?.(100, 'पहचान पूरी हुई!');
+            return {
+              text: cleaned,
+              confidence: Math.round(refined.data.confidence || enRes.confidence),
+              dictRatio: 0.85,
+              usedMode: activeMode,
+              detectedLang: finalLang,
+              detectionConfidence: onlineDet ? 'high' : localDet.confidence,
+            };
+          }
+        } finally {
+          await worker.terminate();
+          if (langBlobUrl) URL.revokeObjectURL(langBlobUrl);
+        }
+      } catch {
+        if (langBlobUrl) URL.revokeObjectURL(langBlobUrl);
+      }
+    }
+
+    return {
+      ...enRes,
+      detectedLang: finalLang,
+      detectionConfidence: onlineDet ? 'high' : localDet.confidence,
+    };
+  }
+
+  // Non-Latin script detected (Devanagari/Sanskrit, Arabic/Persian, Cyrillic/Russian, Chinese, Japanese, Korean, Thai)
+  const tessLang = getTesseractLangForScript(detectedFamily);
+  let scriptBlobUrl: string | null = null;
+  try {
+    onProgress?.(25, 'सही लिपि पहचानी गई — फ़ोटो पढ़ी जा रही है...');
+    const { worker, blobWorkerUrl } = await createRemoteLangWorker(
+      tessLang,
+      onProgress,
+      'उस भाषा का OCR पैक लोड हो रहा है...'
+    );
+    scriptBlobUrl = blobWorkerUrl;
+    try {
+      await worker.setParameters({
+        tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
+        user_defined_dpi: '300',
+      });
+      const ocr = await worker.recognize(processed);
+      const cleaned = cleanMultilingualOCRText(ocr.data.text || '');
+      const localDet = detectLanguageFromText(cleaned);
+      const onlineDet = await detectLanguageOnline(cleaned);
+      const finalLang = onlineDet || localDet.lang;
+      const conf = Math.round(ocr.data.confidence || 0);
+      onProgress?.(100, 'पहचान पूरी हुई!');
+      return {
+        text: cleaned,
+        confidence: conf,
+        dictRatio: conf >= 65 ? 0.8 : 0.5,
+        usedMode: activeMode,
+        detectedLang: finalLang,
+        detectionConfidence: onlineDet ? 'high' : localDet.confidence,
+      };
+    } finally {
+      await worker.terminate();
+      if (scriptBlobUrl) URL.revokeObjectURL(scriptBlobUrl);
+    }
+  } catch {
+    if (scriptBlobUrl) URL.revokeObjectURL(scriptBlobUrl);
+    const fallback = await runSmartOfflineOCR(imageSrc, options, onProgress);
+    const fallbackLang =
+      detectedFamily === 'devanagari'
+        ? 'sa'
+        : detectedFamily === 'arabic'
+          ? 'ar'
+          : detectedFamily === 'cyrillic'
+            ? 'ru'
+            : detectedFamily === 'japanese'
+              ? 'ja'
+              : detectedFamily === 'han'
+                ? 'zh-CN'
+                : detectedFamily === 'korean'
+                  ? 'ko'
+                  : 'th';
+    return {
+      ...fallback,
+      detectedLang: fallbackLang,
+      detectionConfidence: 'low',
+      offlineFallbackUsed: true,
+      noticeHi: 'उस लिपि का OCR पैक डाउनलोड नहीं हो पाया — कृपया इंटरनेट जाँचें या टेक्स्ट पेस्ट करें।',
+    };
+  }
+}

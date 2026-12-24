@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BookOpen, RotateCw, Trash2, Volume2 } from 'lucide-react';
-import { TargetLangCode, getTargetLanguage } from '../engine/languages';
+import { TargetLangCode, getSourceLanguage, getTargetLanguage } from '../engine/languages';
 import { transliterateDevanagari } from '../engine/scriptTranslit';
 import { SavedChapter, SavedWord } from '../hooks/useLocalLibrary';
 import { useOfflineSpeech } from '../hooks/useOfflineSpeech';
@@ -78,7 +78,12 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-slate-900">{chap.title}</p>
-                    <p className="text-xs text-slate-500 mt-0.5">{chap.createdAt}</p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {chap.createdAt}
+                      {chap.sourceLang && chap.sourceLang !== 'en'
+                        ? ` · ${getSourceLanguage(chap.sourceLang).labelHi}`
+                        : ''}
+                    </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
@@ -119,7 +124,12 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
               </div>
 
               <div className="mt-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-center">
-                <p className="text-xl font-bold text-slate-900">{activeFlashcard.word}</p>
+                <p
+                  dir={/[\u0600-\u06FF]/.test(activeFlashcard.word) ? 'rtl' : undefined}
+                  className="text-xl font-bold text-slate-900"
+                >
+                  {activeFlashcard.word}
+                </p>
                 <button
                   type="button"
                   onClick={() => speakWord(activeFlashcard.word)}
@@ -183,7 +193,12 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
                     className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
                   >
                     <div>
-                      <p className="text-sm font-bold text-slate-900">{item.word}</p>
+                      <p
+                        dir={/[\u0600-\u06FF]/.test(item.word) ? 'rtl' : undefined}
+                        className="text-sm font-bold text-slate-900"
+                      >
+                        {item.word}
+                      </p>
                       <p className="text-xs text-slate-600 mt-0.5">
                         <span
                           dir={langInfo.translitPronToOwnScript && langInfo.rtl ? 'rtl' : undefined}
