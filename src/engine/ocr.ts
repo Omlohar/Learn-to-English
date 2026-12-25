@@ -255,6 +255,71 @@ async function isImagePredominantlyDark(imageSrc: string, crop?: CropRegion): Pr
   });
 }
 
+/**
+ * Detects bright-background pages containing colored ink (e.g. green/blue/red storybook text)
+ * so OCR can start in 'original' color mode on the first pass instead of wasting a retry.
+ */
+async function isColoredInkOnBrightPaper(imageSrc: string, crop?: CropRegion): Promise<boolean> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const w = 120;
+      const h = 120;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(false);
+        return;
+      }
+      const natW = img.naturalWidth || img.width;
+      const natH = img.naturalHeight || img.height;
+      const cx = crop ? crop.x * natW : 0;
+      const cy = crop ? crop.y * natH : 0;
+      const cw = crop ? crop.width * natW : natW;
+      const ch = crop ? crop.height * natH : natH;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, cx, cy, Math.max(1, cw), Math.max(1, ch), 0, 0, w, h);
+      const { data } = ctx.getImageData(0, 0, w, h);
+
+      let brightBg = 0;
+      let coloredInk = 0;
+      let neutralDarkInk = 0;
+      const total = w * h;
+
+      for (let i = 0; i < total; i++) {
+        const p = i * 4;
+        const r = data[p];
+        const g = data[p + 1];
+        const b = data[p + 2];
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const sat = max - min;
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+        if (lum > 205 && sat < 35) {
+          brightBg++;
+        } else if (lum < 195 && sat >= 55) {
+          coloredInk++;
+        } else if (lum < 110 && sat < 30) {
+          neutralDarkInk++;
+        }
+      }
+
+      resolve(
+        brightBg > total * 0.6 &&
+          coloredInk > total * 0.008 &&
+          coloredInk >= neutralDarkInk * 0.65
+      );
+    };
+    img.onerror = () => resolve(false);
+    img.src = imageSrc;
+  });
+}
+
 export async function rotateImageDataUrl(
   imageSrc: string,
   rotationDeg: 0 | 90 | 180 | 270
@@ -944,6 +1009,7 @@ const TESSDATA_CACHE_NAME = 'padhoguide-tessdata-v1';
 const KNOWN_FAST_PACK_BYTES: Record<string, number> = {
   osd: 4320130,
   chi_sim: 1730011,
+  chi_tra: 1667198,
   jpn: 1535471,
   kor: 1114590,
   ara: 725639,
@@ -959,6 +1025,9 @@ const KNOWN_FAST_PACK_BYTES: Record<string, number> = {
   ind: 611736,
   vie: 422253,
   san: 5714903,
+  hin: 922758,
+  mar: 1013450,
+  nep: 536654,
 };
 
 function formatMB(bytes: number): string {
@@ -1302,7 +1371,7 @@ function defaultLangForScript(
 ): import('./languages').SourceLangCode {
   switch (family) {
     case 'devanagari':
-      return 'sa';
+      return 'hi';
     case 'arabic':
       return 'ar';
     case 'cyrillic':
@@ -1368,11 +1437,22 @@ export async function runSmartMultilingualOCR(
     };
   }
 
-  const darkDetected =
-    requestedMode === 'auto' ? await isImagePredominantlyDark(imageSrc, crop) : false;
+  const [darkDetected, coloredInkDetected] =
+    requestedMode === 'auto'
+      ? await Promise.all([
+          isImagePredominantlyDark(imageSrc, crop),
+          isColoredInkOnBrightPaper(imageSrc, crop),
+        ])
+      : [false, false];
   throwIfAborted(signal);
   const activeMode: Exclude<PreprocessMode, 'auto'> =
-    requestedMode === 'auto' ? (darkDetected ? 'invert' : 'grayscale') : requestedMode;
+    requestedMode === 'auto'
+      ? darkDetected
+        ? 'invert'
+        : coloredInkDetected
+          ? 'original'
+          : 'grayscale'
+      : requestedMode;
 
   reportProgress(4, 'फ़ोटो साफ़ की जा रही है...');
   const processed = await preprocessImageForOCR(imageSrc, {
@@ -1413,8 +1493,8 @@ export async function runSmartMultilingualOCR(
         let conf = Math.round(ocr.data.confidence || 0);
         let usedMode: Exclude<PreprocessMode, 'auto'> = activeMode;
 
-        // Colored text on bright paper (e.g., green Chinese storybook text) often reads sharper in original color
-        if ((!cleaned || conf < 89) && requestedMode === 'auto') {
+        // Colored text on bright paper reads sharper in original color (skip if already tried first)
+        if ((!cleaned || conf < 89) && requestedMode === 'auto' && activeMode !== 'original') {
           reportProgress(82, 'बेहतर स्पष्टता के लिए कलर जांच...');
           const colorImg = await preprocessImageForOCR(imageSrc, {
             rotationDeg,
@@ -1535,7 +1615,7 @@ export async function runSmartMultilingualOCR(
         : detectedFamily === 'japanese'
           ? 'जापानी OCR पैक'
           : detectedFamily === 'devanagari'
-            ? 'संस्कृत OCR पैक'
+            ? 'देवनागरी OCR पैक'
             : detectedFamily === 'korean'
               ? 'कोरियाई OCR पैक'
               : detectedFamily === 'thai'
@@ -1572,8 +1652,8 @@ export async function runSmartMultilingualOCR(
         let conf = Math.round(ocr.data.confidence || 0);
         let usedMode: Exclude<PreprocessMode, 'auto'> = activeMode;
 
-        // Retry original color if text is colored on bright paper and stretched gray was weak
-        if ((!cleaned || conf < 89) && requestedMode === 'auto') {
+        // Retry original color only if we haven't already started in original mode
+        if ((!cleaned || conf < 89) && requestedMode === 'auto' && activeMode !== 'original') {
           reportProgress(84, 'बेहतर स्पष्टता के लिए कलर जांच...');
           const colorImg = await preprocessImageForOCR(imageSrc, {
             rotationDeg,
@@ -1592,10 +1672,21 @@ export async function runSmartMultilingualOCR(
         }
 
         const localDet = detectLanguageFromText(cleaned);
-        // Only call online detection when script is ambiguous (Arabic vs Persian, Devanagari confirmation)
-        let finalLang = localDet.lang || fallbackLang;
+        let finalLang: import('./languages').SourceLangCode = localDet.lang || fallbackLang;
         let onlineConfirmed = false;
-        if (isOnlineNow && (detectedFamily === 'arabic' || detectedFamily === 'devanagari')) {
+
+        // If Chinese pack spotted Japanese Kana, auto-label as Japanese
+        const kanaHits = (cleaned.match(/[\u3040-\u30FF]/g) || []).length;
+        if (detectedFamily === 'han' && kanaHits >= 2) {
+          finalLang = 'ja';
+          onlineConfirmed = true;
+        } else if (
+          isOnlineNow &&
+          (detectedFamily === 'arabic' ||
+            detectedFamily === 'devanagari' ||
+            detectedFamily === 'han')
+        ) {
+          // Confirm Arabic vs Persian, Devanagari (hi/mr/ne/sa), and Han (zh-CN/zh-TW/ja)
           const onlineDet = await detectLanguageOnline(cleaned, signal);
           if (onlineDet) {
             finalLang = onlineDet;

@@ -67,7 +67,7 @@ interface ChapterReaderProps {
   onUpdateText: (newTitle: string, newText: string) => void;
   onSaveChapter: (title: string, rawText: string) => void;
   onBackToScan: () => void;
-  isWordSaved: (word: string) => boolean;
+  isWordSaved: (word: string, sourceLang?: SourceLangCode) => boolean;
   onToggleSaveWord: (item: {
     word: string;
     pron: string;
@@ -944,6 +944,13 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {sourceNotice}
           </p>
         )}
+        {(sourceLang === 'zh-CN' || sourceLang === 'zh-TW') &&
+          !preferOnline &&
+          Object.keys(onlineRomanMap).length === 0 && (
+            <p className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-700">
+              चीनी अक्षरों का पिनयिन उच्चारण देखने के लिए इंटरनेट चालू करें (ऑफ़लाइन में केवल मूल चीनी अक्षर दिखते हैं)।
+            </p>
+          )}
 
         {/* Audio & Pause/Resume/Restart Controls Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
@@ -1432,12 +1439,12 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                       }
                       aria-label="शब्द सहेजें"
                       className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
-                        isWordSaved(selectedWord.clean)
+                        isWordSaved(selectedWord.clean, sourceLang)
                           ? 'border-emerald-700 bg-emerald-50 text-emerald-800'
                           : 'border-slate-300 bg-white text-slate-700'
                       }`}
                     >
-                      {isWordSaved(selectedWord.clean) ? (
+                      {isWordSaved(selectedWord.clean, sourceLang) ? (
                         <BookmarkCheck className="h-3.5 w-3.5" />
                       ) : (
                         <Bookmark className="h-3.5 w-3.5" />

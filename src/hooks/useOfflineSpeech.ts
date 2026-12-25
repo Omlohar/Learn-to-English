@@ -317,7 +317,7 @@ export function useOfflineSpeech(
       const cleanText =
         sourceLang === 'en'
           ? sanitizeEnglishTextForAudio(text)
-          : sourceLang === 'sa'
+          : sourceLang === 'sa' || sourceLang === 'hi' || sourceLang === 'mr' || sourceLang === 'ne'
             ? sanitizeHindiTextForAudio(text, false)
             : sanitizeIndicTextForAudio(text);
       const u = new SpeechSynthesisUtterance(cleanText);
@@ -586,7 +586,7 @@ export function useOfflineSpeech(
   );
 
   const speakWord = useCallback(
-    (word: string) => {
+    (word: string, overrideSourceLang?: SourceLangCode) => {
       if (!isSupported || !word.trim()) return;
       unlockOnlineAudio();
       cancelledRef.current = false;
@@ -600,9 +600,59 @@ export function useOfflineSpeech(
       const done = () => {
         if (!cancelledRef.current) setActivePhase(null);
       };
-      speakEnglishUnified(word.toLowerCase(), done, done, Math.max(0.65, rate - 0.1));
+
+      const speakRate = Math.max(0.65, rate - 0.1);
+      if (overrideSourceLang && overrideSourceLang !== sourceLang) {
+        const oInfo = getSourceLanguage(overrideSourceLang);
+        const isDeva =
+          overrideSourceLang === 'sa' ||
+          overrideSourceLang === 'hi' ||
+          overrideSourceLang === 'mr' ||
+          overrideSourceLang === 'ne';
+        const cleanWord =
+          overrideSourceLang === 'en'
+            ? sanitizeEnglishTextForAudio(word.toLowerCase())
+            : isDeva
+              ? sanitizeHindiTextForAudio(word, false)
+              : sanitizeIndicTextForAudio(word);
+        const onlineCode = overrideSourceLang === 'sa' ? 'hi' : oInfo.onlineTtsCode;
+
+        const playViaSynth = () => {
+          if (cancelledRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+            done();
+            return;
+          }
+          const u = new SpeechSynthesisUtterance(cleanWord);
+          u.lang = oInfo.ttsLang;
+          u.rate = speakRate;
+          const match = window.speechSynthesis
+            .getVoices()
+            .find((v) => isSourceLanguageVoice(v, overrideSourceLang));
+          if (match) {
+            u.voice = match;
+            u.lang = match.lang.replace('_', '-');
+          }
+          u.onend = done;
+          u.onerror = done;
+          safeSpeak(u);
+        };
+
+        if (preferOnlineVoice && onlineCode) {
+          speakTextOnline(cleanWord, {
+            lang: onlineCode,
+            rate: speakRate,
+            onDone: done,
+            onFail: playViaSynth,
+          });
+          return;
+        }
+        playViaSynth();
+        return;
+      }
+
+      speakEnglishUnified(word.toLowerCase(), done, done, speakRate);
     },
-    [clearTimersAndCancel, isSupported, rate, speakEnglishUnified]
+    [clearTimersAndCancel, isSupported, preferOnlineVoice, rate, safeSpeak, sourceLang, speakEnglishUnified]
   );
 
   /** Speaks a hard/congested spelling extra slowly first, then clearly once more */

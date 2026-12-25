@@ -50,6 +50,8 @@ interface PhotoScannerWorkspaceProps {
 
 const QUICK_RETRY_LANGS: Array<{ code: SourceLangCode; label: string }> = [
   { code: 'zh-CN', label: 'चीनी' },
+  { code: 'zh-TW', label: 'पारंपरिक चीनी' },
+  { code: 'hi', label: 'हिंदी' },
   { code: 'sa', label: 'संस्कृत' },
   { code: 'en', label: 'इंग्लिश' },
   { code: 'ja', label: 'जापानी' },
@@ -99,6 +101,8 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   const srcSelectionLabel =
     sourceSelection === 'auto' ? 'ऑटो पहचान' : getSourceLanguage(sourceSelection).labelHi;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cropBoxRef = useRef<HTMLDivElement | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const lastSourceRef = useRef<'camera' | 'upload'>('camera');
   const abortControllerRef = useRef<AbortController | null>(null);
   const [subTab, setSubTab] = useState<InputSubTab>('photo');
@@ -401,17 +405,72 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
 
   const updateTrim = (side: keyof CropTrim, val: number) => {
     setCropTrim((prev) => {
-      const next = { ...prev, [side]: val };
-      if (next.left + next.right > 80) {
-        if (side === 'left') next.left = 80 - next.right;
-        else next.right = 80 - next.left;
+      const next = { ...prev, [side]: Math.max(0, Math.min(85, Math.round(val))) };
+      if (next.left + next.right > 85) {
+        if (side === 'left') next.left = 85 - next.right;
+        else next.right = 85 - next.left;
       }
-      if (next.top + next.bottom > 80) {
-        if (side === 'top') next.top = 80 - next.bottom;
-        else next.bottom = 80 - next.top;
+      if (next.top + next.bottom > 85) {
+        if (side === 'top') next.top = 85 - next.bottom;
+        else next.bottom = 85 - next.top;
       }
       return next;
     });
+  };
+
+  const getNormalizedPoint = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = cropBoxRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+    const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+    return { x, y };
+  };
+
+  const handleCropPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!cropOpen || isProcessing) return;
+    const pt = getNormalizedPoint(e);
+    if (!pt) return;
+    dragStartRef.current = pt;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore pointer capture issues on older WebViews
+    }
+  };
+
+  const handleCropPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!cropOpen || isProcessing || !dragStartRef.current) return;
+    const pt = getNormalizedPoint(e);
+    if (!pt) return;
+    const start = dragStartRef.current;
+    const leftPx = Math.min(start.x, pt.x);
+    const rightPx = Math.max(start.x, pt.x);
+    const topPx = Math.min(start.y, pt.y);
+    const bottomPx = Math.max(start.y, pt.y);
+
+    if (rightPx - leftPx < 6 || bottomPx - topPx < 6) return;
+
+    const left = Math.max(0, Math.min(85, Math.round(leftPx)));
+    const right = Math.max(0, Math.min(85, Math.round(100 - rightPx)));
+    const top = Math.max(0, Math.min(85, Math.round(topPx)));
+    const bottom = Math.max(0, Math.min(85, Math.round(100 - bottomPx)));
+
+    if (left + right > 85 || top + bottom > 85) return;
+    setCropTrim({ top, bottom, left, right });
+  };
+
+  const handleCropPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    dragStartRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
   };
 
   return (
@@ -527,12 +586,22 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                 )}
               </div>
 
-              {/* WYSIWYG Preview with Crop Shading Overlay */}
+              {/* WYSIWYG Preview with Touch/Mouse Drag-to-Crop Overlay */}
               <div className="flex h-[220px] sm:h-[280px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
-                <div className="relative inline-flex max-h-full max-w-full items-center justify-center">
+                <div
+                  ref={cropBoxRef}
+                  onPointerDown={handleCropPointerDown}
+                  onPointerMove={handleCropPointerMove}
+                  onPointerUp={handleCropPointerEnd}
+                  onPointerCancel={handleCropPointerEnd}
+                  className={`relative inline-flex max-h-full max-w-full items-center justify-center ${
+                    cropOpen && !isProcessing ? 'touch-none select-none cursor-crosshair' : ''
+                  }`}
+                >
                   <img
                     src={rotatedPreview || selectedImage}
                     alt="चयनित किताब के पन्ने की फ़ोटो"
+                    draggable={false}
                     referrerPolicy="no-referrer"
                     style={{
                       filter:
@@ -544,7 +613,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                               ? 'invert(100%) grayscale(100%) contrast(120%)'
                               : 'none',
                     }}
-                    className="max-h-[200px] sm:max-h-[260px] w-auto rounded-lg object-contain"
+                    className="max-h-[200px] sm:max-h-[260px] w-auto rounded-lg object-contain select-none pointer-events-none"
                   />
                   {hasCrop && (
                     <>
@@ -587,6 +656,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                   )}
                 </div>
               </div>
+              {cropOpen && !isProcessing && (
+                <p className="text-[10px] font-medium text-emerald-800 text-center">
+                  फ़ोटो पर उंगली या माउस से बॉक्स खींचकर क्रॉप करें, या नीचे स्लाइडर से ठीक करें।
+                </p>
+              )}
 
               {/* Preprocessing Mode Selector */}
               <div className="space-y-1">
@@ -669,7 +743,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       <input
                         type="range"
                         min={0}
-                        max={45}
+                        max={80}
                         value={cropTrim.top}
                         onChange={(e) => updateTrim('top', Number(e.target.value))}
                         className="accent-emerald-700"
@@ -680,7 +754,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       <input
                         type="range"
                         min={0}
-                        max={45}
+                        max={80}
                         value={cropTrim.bottom}
                         onChange={(e) => updateTrim('bottom', Number(e.target.value))}
                         className="accent-emerald-700"
@@ -691,7 +765,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       <input
                         type="range"
                         min={0}
-                        max={45}
+                        max={80}
                         value={cropTrim.left}
                         onChange={(e) => updateTrim('left', Number(e.target.value))}
                         className="accent-emerald-700"
@@ -702,7 +776,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       <input
                         type="range"
                         min={0}
-                        max={45}
+                        max={80}
                         value={cropTrim.right}
                         onChange={(e) => updateTrim('right', Number(e.target.value))}
                         className="accent-emerald-700"

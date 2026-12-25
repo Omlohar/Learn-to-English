@@ -1662,7 +1662,7 @@ export function translateParagraphToHindi(paragraphText: string, index = 0): Tra
 function splitSourceWords(line: string, sourceLang: import('./languages').SourceLangCode): string[] {
   const trimmed = line.trim();
   if (!trimmed) return [];
-  if (sourceLang === 'zh-CN' || sourceLang === 'ja' || sourceLang === 'th') {
+  if (sourceLang === 'zh-CN' || sourceLang === 'zh-TW' || sourceLang === 'ja' || sourceLang === 'th') {
     try {
       const Seg = (Intl as unknown as {
         Segmenter?: new (

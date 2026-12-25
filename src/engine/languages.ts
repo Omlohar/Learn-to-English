@@ -32,7 +32,7 @@ export type WorldLangCode =
   | 'fa';
 
 export type TargetLangCode = IndianLangCode | WorldLangCode;
-export type SourceLangCode = 'en' | 'sa' | WorldLangCode;
+export type SourceLangCode = 'en' | 'hi' | 'mr' | 'ne' | 'sa' | 'zh-TW' | WorldLangCode;
 export type SourceLangSelection = 'auto' | SourceLangCode;
 export type ScriptFamily =
   | 'latin'
@@ -550,6 +550,51 @@ export const SOURCE_LANGUAGES: SourceLanguageInfo[] = [
     offlineHintHi: 'English (India / US)',
   },
   {
+    code: 'hi',
+    category: 'core',
+    labelHi: 'हिंदी',
+    nativeName: 'हिन्दी',
+    ttsLang: 'hi-IN',
+    onlineTtsCode: 'hi',
+    tesseractLang: 'hin',
+    scriptFamily: 'devanagari',
+    rtl: false,
+    spaceless: false,
+    voicePattern: /hindi|हिन्दी|हिंदी/i,
+    testPhrase: 'नमस्ते, यह साफ़ हिंदी आवाज़ की जाँच है।',
+    offlineHintHi: 'Hindi (India)',
+  },
+  {
+    code: 'mr',
+    category: 'core',
+    labelHi: 'मराठी',
+    nativeName: 'मराठी',
+    ttsLang: 'mr-IN',
+    onlineTtsCode: 'mr',
+    tesseractLang: 'mar',
+    scriptFamily: 'devanagari',
+    rtl: false,
+    spaceless: false,
+    voicePattern: /marathi|मराठी/i,
+    testPhrase: 'नमस्कार, ही स्पष्ट मराठी आवाजाची चाचणी आहे.',
+    offlineHintHi: 'Marathi (India)',
+  },
+  {
+    code: 'ne',
+    category: 'core',
+    labelHi: 'नेपाली',
+    nativeName: 'नेपाली',
+    ttsLang: 'ne-NP',
+    onlineTtsCode: 'ne',
+    tesseractLang: 'nep',
+    scriptFamily: 'devanagari',
+    rtl: false,
+    spaceless: false,
+    voicePattern: /nepali|नेपाली/i,
+    testPhrase: 'नमस्ते, यो स्पष्ट नेपाली आवाजको परीक्षण हो।',
+    offlineHintHi: 'Nepali (Nepal)',
+  },
+  {
     code: 'sa',
     category: 'core',
     labelHi: 'संस्कृत',
@@ -563,6 +608,21 @@ export const SOURCE_LANGUAGES: SourceLanguageInfo[] = [
     voicePattern: /sanskrit|संस्कृत|hindi|हिन्दी|हिंदी/i,
     testPhrase: 'विद्या ददाति विनयम्।',
     offlineHintHi: 'Sanskrit / Hindi (India)',
+  },
+  {
+    code: 'zh-TW',
+    category: 'world',
+    labelHi: 'पारंपरिक चीनी',
+    nativeName: '繁體中文',
+    ttsLang: 'zh-TW',
+    onlineTtsCode: 'zh-TW',
+    tesseractLang: 'chi_tra',
+    scriptFamily: 'han',
+    rtl: false,
+    spaceless: true,
+    voicePattern: /chinese|taiwan|hong kong|cantonese|繁體|中文/i,
+    testPhrase: '你好，這是一個清晰的語音測試。',
+    offlineHintHi: 'Chinese (Taiwan / Traditional)',
   },
   ...WORLD_LANGUAGES.map((w) => ({
     code: w.code as SourceLangCode,
@@ -716,6 +776,19 @@ export function isTargetLanguageVoice(v: SpeechSynthesisVoice, code: TargetLangC
 export function isSourceLanguageVoice(v: SpeechSynthesisVoice, code: SourceLangCode): boolean {
   if (code === 'en') {
     return v.lang.toLowerCase().startsWith('en');
+  }
+  if (code === 'zh-TW') {
+    const lang = v.lang.toLowerCase().replace('_', '-');
+    if (
+      lang.startsWith('zh-tw') ||
+      lang.startsWith('zh-hant') ||
+      lang.startsWith('zh-hk') ||
+      lang.startsWith('zh-mo') ||
+      lang === 'zh'
+    ) {
+      return true;
+    }
+    return !lang.startsWith('en') && /chinese|taiwan|hong kong|中文|繁體/i.test(v.name);
   }
   if (code === 'sa') {
     const lang = v.lang.toLowerCase().replace('_', '-');

@@ -473,7 +473,9 @@ export function sourceWordToDevanagari(
   const clean = rawWord.trim();
   if (!clean) return '';
   if (sourceLang === 'en') return wordToDevanagari(clean);
-  if (sourceLang === 'sa') return clean;
+  if (sourceLang === 'sa' || sourceLang === 'hi' || sourceLang === 'mr' || sourceLang === 'ne') {
+    return clean;
+  }
 
   // Prefer online romanization for non-Latin scripts when available (especially Chinese Kanji & Japanese Kanji!)
   if (onlineRomanization && onlineRomanization.trim()) {
@@ -496,6 +498,7 @@ export function sourceWordToDevanagari(
     case 'th':
       return thaiToDevanagari(clean);
     case 'zh-CN':
+    case 'zh-TW':
       return clean; // Hanzi requires online pinyin romanization
     default:
       return latinRuleToDevanagari(clean, sourceLang);
@@ -503,7 +506,9 @@ export function sourceWordToDevanagari(
 }
 
 export function sourceLineToDevanagari(line: string, sourceLang: SourceLangCode): string {
-  if (sourceLang === 'sa') return line;
+  if (sourceLang === 'sa' || sourceLang === 'hi' || sourceLang === 'mr' || sourceLang === 'ne') {
+    return line;
+  }
   if (sourceLang === 'en') {
     return line
       .trim()

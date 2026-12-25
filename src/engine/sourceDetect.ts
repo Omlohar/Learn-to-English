@@ -109,8 +109,74 @@ const LATIN_STOPWORDS: Record<
   ]),
 };
 
+const DEVANAGARI_STOPWORDS: Record<'hi' | 'mr' | 'ne' | 'sa', Set<string>> = {
+  hi: new Set([
+    'है', 'हैं', 'था', 'थी', 'थे', 'होगा', 'का', 'की', 'के', 'में', 'को', 'से',
+    'पर', 'और', 'नहीं', 'यह', 'वह', 'इस', 'उस', 'हम', 'आप', 'तुम', 'मैं', 'ने',
+    'कि', 'भी', 'तो', 'ही', 'कर', 'करता', 'करते', 'करती', 'एक', 'अपने', 'लिए', 'साथ',
+  ]),
+  mr: new Set([
+    'आहे', 'आहेत', 'होता', 'होती', 'होते', 'आणि', 'नाही', 'तुम्ही', 'आम्ही', 'मी',
+    'माझे', 'माझी', 'माझा', 'त्याने', 'तिने', 'हे', 'ते', 'हा', 'ती', 'किंवा', 'पण',
+    'कसे', 'काही', 'सर्व', 'मध्ये', 'कडे', 'वर', 'सोबत', 'करा', 'करतात', 'असते',
+  ]),
+  ne: new Set([
+    'छ', 'छन्', 'छैन', 'थियो', 'थिए', 'हो', 'होइन', 'र', 'को', 'का', 'की', 'मा',
+    'ले', 'लाई', 'बाट', 'यो', 'त्यो', 'यी', 'ती', 'म', 'तिमी', 'तपाईं', 'हामी', 'उनी',
+    'गर्नु', 'गरे', 'गर्छ', 'गर्छन्', 'भएको', 'भने', 'तर', 'पनि', 'अनि', 'धेरै', 'सबै',
+  ]),
+  sa: new Set([
+    'अस्ति', 'सन्ति', 'भवति', 'भवन्ति', 'इति', 'एव', 'तथा', 'यथा', 'च', 'न', 'वा',
+    'नमो', 'नमः', 'अहम्', 'त्वम्', 'सः', 'सा', 'तत्', 'एतत्', 'विद्या', 'धर्मः', 'गुरुः',
+    'किम्', 'कथम्', 'कुत्र', 'यदा', 'तदा', 'यदि', 'तर्हि', 'अत्र', 'तत्र', 'सर्वत्र',
+  ]),
+};
+
+function detectDevanagariLang(clean: string): DetectionResult {
+  const scores: Record<'hi' | 'mr' | 'ne' | 'sa', number> = { hi: 0, mr: 0, ne: 0, sa: 0 };
+
+  // Strong script-specific indicators
+  const marathiLa = (clean.match(/ळ/g) || []).length;
+  scores.mr += marathiLa * 5;
+
+  const visargaHits = (clean.match(/ः/g) || []).length;
+  if (visargaHits >= 2) scores.sa += visargaHits * 2.5;
+
+  // Classic Sanskrit final halant endings (अहम्, विनयम्, फलम्)
+  const sanskritHalantM = (clean.match(/म्(?:\s|[।॥,.!?]|$)/g) || []).length;
+  scores.sa += sanskritHalantM * 3;
+
+  // Tokenize on whitespace and punctuation (Unicode-safe for Devanagari combining marks)
+  const tokens = clean
+    .split(/[\s।॥,.;:!?'"()[\]{}\-–—]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  for (const tok of tokens) {
+    if (DEVANAGARI_STOPWORDS.hi.has(tok)) scores.hi += 2.5;
+    if (DEVANAGARI_STOPWORDS.mr.has(tok)) scores.mr += 3;
+    if (DEVANAGARI_STOPWORDS.ne.has(tok)) scores.ne += 3;
+    if (DEVANAGARI_STOPWORDS.sa.has(tok)) scores.sa += 3;
+  }
+
+  const langs: Array<'hi' | 'mr' | 'ne' | 'sa'> = ['hi', 'mr', 'ne', 'sa'];
+  const sorted = langs.sort((a, b) => scores[b] - scores[a]);
+  const top = sorted[0];
+  const topScore = scores[top];
+  const runnerUp = scores[sorted[1]];
+
+  if (topScore === 0) {
+    return { lang: 'hi', confidence: 'low', script: 'devanagari' };
+  }
+  return {
+    lang: top,
+    confidence: topScore >= 5 && topScore - runnerUp >= 2 ? 'high' : 'medium',
+    script: 'devanagari',
+  };
+}
+
 /**
- * Fast, accurate offline language detection for all 17 supported source languages.
+ * Fast, accurate offline language detection for all supported source languages.
  */
 export function detectLanguageFromText(text: string): DetectionResult {
   const clean = text.trim();
@@ -119,7 +185,7 @@ export function detectLanguageFromText(text: string): DetectionResult {
   const script = detectScriptFamilyFromText(clean);
 
   if (script === 'devanagari') {
-    return { lang: 'sa', confidence: 'high', script };
+    return detectDevanagariLang(clean);
   }
   if (script === 'cyrillic') {
     return { lang: 'ru', confidence: 'high', script };
@@ -128,7 +194,7 @@ export function detectLanguageFromText(text: string): DetectionResult {
     return { lang: 'ja', confidence: 'high', script };
   }
   if (script === 'han') {
-    return { lang: 'zh-CN', confidence: 'high', script };
+    return { lang: 'zh-CN', confidence: 'medium', script };
   }
   if (script === 'korean') {
     return { lang: 'ko', confidence: 'high', script };
@@ -233,13 +299,13 @@ export async function detectLanguageOnline(
     const data = await res.json();
     const rawCode = typeof data?.[2] === 'string' ? data[2] : '';
     const mapped =
-      rawCode === 'zh' || rawCode === 'zh-Hans' || rawCode === 'zh-Hant' ? 'zh-CN' : rawCode;
+      rawCode === 'zh-TW' || rawCode === 'zh-Hant' || rawCode === 'zh-HK'
+        ? 'zh-TW'
+        : rawCode === 'zh' || rawCode === 'zh-Hans' || rawCode === 'zh-CN'
+          ? 'zh-CN'
+          : rawCode;
     if (isValidSourceLang(mapped)) {
       return mapped;
-    }
-    // If GTX detects Hindi/Marathi/Nepali on a Devanagari page, keep Sanskrit source mode
-    if (rawCode === 'hi' || rawCode === 'mr' || rawCode === 'ne') {
-      return 'sa';
     }
     return null;
   } catch {
@@ -256,7 +322,7 @@ export function getTesseractLangForScript(script: ScriptFamily, hintLang?: Sourc
   }
   switch (script) {
     case 'devanagari':
-      return 'san';
+      return 'hin';
     case 'arabic':
       return 'ara';
     case 'cyrillic':

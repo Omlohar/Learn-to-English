@@ -77,10 +77,12 @@ export default function App() {
     deleteChapter,
     toggleSaveWord,
     isWordSaved,
+    exportLibraryData,
+    importLibraryData,
   } = useLocalLibrary();
 
-  const primarySourceLangs = SOURCE_LANGUAGES.filter((l) => l.code === 'en' || l.code === 'sa');
-  const worldSourceLangs = SOURCE_LANGUAGES.filter((l) => l.code !== 'en' && l.code !== 'sa');
+  const primarySourceLangs = SOURCE_LANGUAGES.filter((l) => l.category === 'core');
+  const worldSourceLangs = SOURCE_LANGUAGES.filter((l) => l.category === 'world');
 
   const handleChapterReady = (
     title: string,
@@ -202,14 +204,14 @@ export default function App() {
                     className="h-7 w-full min-w-0 sm:w-auto sm:max-w-[155px] rounded-lg border border-blue-200 bg-blue-50/70 px-1.5 sm:px-2 text-[10px] sm:text-xs font-semibold text-blue-900 focus:border-blue-700 focus:bg-white focus:outline-none"
                   >
                     <option value="auto">ऑटो पहचान (Auto)</option>
-                    <optgroup label="मुख्य (2)">
+                    <optgroup label={`मुख्य (${primarySourceLangs.length})`}>
                       {primarySourceLangs.map((lang) => (
                         <option key={lang.code} value={lang.code}>
                           {lang.labelHi} ({lang.nativeName})
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="विश्व भाषाएँ (15)">
+                    <optgroup label={`विश्व भाषाएँ (${worldSourceLangs.length})`}>
                       {worldSourceLangs.map((lang) => (
                         <option key={lang.code} value={lang.code}>
                           {lang.labelHi} ({lang.nativeName})
@@ -321,6 +323,8 @@ export default function App() {
                 onOpenChapter={handleOpenSavedChapter}
                 onDeleteChapter={deleteChapter}
                 onRemoveWord={(item) => toggleSaveWord(item)}
+                onExportBackup={exportLibraryData}
+                onImportBackup={importLibraryData}
               />
             )}
           </div>
