@@ -8,6 +8,7 @@ import {
   Edit3,
   Image as ImageIcon,
   ListChecks,
+  Megaphone,
   Pause,
   Play,
   RotateCcw,
@@ -178,6 +179,8 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     setAutoStopLines,
     rate,
     setRate,
+    voiceBoost,
+    setVoiceBoost,
     voices,
     voiceName,
     setVoiceName,
@@ -1018,25 +1021,47 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           )}
 
           {speechSupported && (
-            <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
-              {[
-                { label: 'धीरे', val: 0.65 },
-                { label: 'सामान्य', val: 0.85 },
-                { label: 'तेज़', val: 1.05 },
-              ].map((opt) => (
-                <button
-                  key={opt.val}
-                  type="button"
-                  onClick={() => setRate(opt.val)}
-                  className={`rounded-md px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                    Math.abs(rate - opt.val) < 0.08
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
+                {[
+                  { label: 'धीरे', val: 0.65 },
+                  { label: 'सामान्य', val: 0.85 },
+                  { label: 'तेज़', val: 1.05 },
+                ].map((opt) => (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => setRate(opt.val)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                      Math.abs(rate - opt.val) < 0.08
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setVoiceBoost(voiceBoost === 1 ? 1.5 : voiceBoost === 1.5 ? 2.2 : 1)
+                }
+                title="वॉइस बूस्टर (ऑनलाइन आवाज़ तेज़ करें)"
+                aria-label={`वॉइस बूस्टर ${voiceBoost === 1 ? '1× सामान्य' : voiceBoost === 1.5 ? '1.5× तेज़' : '2× बूस्ट'}`}
+                className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  voiceBoost === 2.2
+                    ? 'border-amber-500 bg-amber-500 text-white shadow-xs'
+                    : voiceBoost === 1.5
+                      ? 'border-blue-600 bg-blue-50 text-blue-800'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Megaphone className="h-3.5 w-3.5 shrink-0" />
+                <span className="tabular-nums">
+                  {voiceBoost === 1 ? '1×' : voiceBoost === 1.5 ? '1.5×' : '2×'}
+                </span>
+              </button>
             </div>
           )}
         </div>

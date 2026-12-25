@@ -52,7 +52,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,gz}'],
           globIgnores: ['**/PadhoGuide.html'],
-          navigateFallbackDenylist: [/PadhoGuide\.html/i],
+          navigateFallbackDenylist: [/PadhoGuide\.html/i, /^\/api\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -113,33 +113,112 @@ export function splitHindiForTts(raw: string, maxLen = 155): string[] {
   return splitTextForOnlineTts(raw, 'hi', maxLen);
 }
 
-let sharedAudio: HTMLAudioElement | null = null;
+export type VoiceBoostLevel = 1 | 1.5 | 2.2;
+
+let currentBoostLevel: VoiceBoostLevel = 1;
+let sharedDirectAudio: HTMLAudioElement | null = null;
+let sharedBoostAudio: HTMLAudioElement | null = null;
+let activeAudioEl: HTMLAudioElement | null = null;
+let boostAudioCtx: AudioContext | null = null;
+let boostGainNode: GainNode | null = null;
+let boostGraphReady = false;
 let audioUnlocked = false;
 let activePlayToken = 0;
 let activeTimeoutId: number | null = null;
 
-function getSharedAudio(): HTMLAudioElement | null {
+function getDirectAudio(): HTMLAudioElement | null {
   if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
-  if (!sharedAudio) {
-    sharedAudio = new Audio();
-    sharedAudio.preload = 'auto';
+  if (!sharedDirectAudio) {
+    sharedDirectAudio = new Audio();
+    sharedDirectAudio.preload = 'auto';
     try {
-      (sharedAudio as HTMLAudioElement & { referrerPolicy?: string }).referrerPolicy = 'no-referrer';
+      (sharedDirectAudio as HTMLAudioElement & { referrerPolicy?: string }).referrerPolicy = 'no-referrer';
     } catch {
       // ignore if unsupported
     }
-    sharedAudio.setAttribute('referrerpolicy', 'no-referrer');
+    sharedDirectAudio.setAttribute('referrerpolicy', 'no-referrer');
   }
-  return sharedAudio;
+  return sharedDirectAudio;
+}
+
+function ensureBoostAudio(): HTMLAudioElement | null {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+
+  try {
+    if (!sharedBoostAudio) {
+      sharedBoostAudio = new Audio();
+      sharedBoostAudio.preload = 'auto';
+      sharedBoostAudio.crossOrigin = 'anonymous';
+    }
+    if (!boostAudioCtx) {
+      boostAudioCtx = new AudioCtx();
+    }
+    if (!boostGraphReady && boostAudioCtx && sharedBoostAudio) {
+      const source = boostAudioCtx.createMediaElementSource(sharedBoostAudio);
+      const gain = boostAudioCtx.createGain();
+      const compressor = boostAudioCtx.createDynamicsCompressor();
+      // Gentle speech limiter so 1.5x–2.2x boost stays loud & crisp without clipping
+      compressor.threshold.value = -10;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 10;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.14;
+
+      gain.gain.value = currentBoostLevel;
+      source.connect(gain);
+      gain.connect(compressor);
+      compressor.connect(boostAudioCtx.destination);
+
+      boostGainNode = gain;
+      boostGraphReady = true;
+    }
+    if (boostGainNode && boostAudioCtx) {
+      boostGainNode.gain.setTargetAtTime(currentBoostLevel, boostAudioCtx.currentTime, 0.02);
+    }
+    if (boostAudioCtx.state === 'suspended') {
+      void boostAudioCtx.resume().catch(() => {});
+    }
+    return sharedBoostAudio;
+  } catch {
+    return null;
+  }
+}
+
+export function getVoiceBoostLevel(): VoiceBoostLevel {
+  return currentBoostLevel;
+}
+
+export function setVoiceBoostLevel(level: VoiceBoostLevel): void {
+  currentBoostLevel = level;
+  if (level > 1) {
+    ensureBoostAudio();
+  }
+  if (boostGainNode && boostAudioCtx) {
+    try {
+      boostGainNode.gain.setTargetAtTime(level, boostAudioCtx.currentTime, 0.02);
+    } catch {
+      boostGainNode.gain.value = level;
+    }
+  }
 }
 
 /**
  * Call synchronously inside a user tap handler so Android Chrome permits audio.play()
- * across sequential English + Hindi turns without NotAllowedError.
+ * and Web Audio Voice Booster output across sequential turns without NotAllowedError.
  */
 export function unlockOnlineAudio(): void {
+  if (currentBoostLevel > 1) {
+    ensureBoostAudio();
+  } else if (boostAudioCtx && boostAudioCtx.state === 'suspended') {
+    void boostAudioCtx.resume().catch(() => {});
+  }
+
   if (audioUnlocked) return;
-  const audio = getSharedAudio();
+  const audio = getDirectAudio();
   if (!audio) return;
 
   try {
@@ -168,27 +247,33 @@ export function unlockOnlineAudio(): void {
 
 export const unlockOnlineHindiAudio = unlockOnlineAudio;
 
+function cleanupAudioElement(audio: HTMLAudioElement | null): void {
+  if (!audio) return;
+  try {
+    audio.onended = null;
+    audio.onerror = null;
+    audio.onplaying = null;
+    audio.oncanplay = null;
+    audio.onloadedmetadata = null;
+    audio.ontimeupdate = null;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+  } catch {
+    // ignore cleanup errors
+  }
+}
+
 export function stopOnlineAudio(): void {
   activePlayToken += 1;
   if (activeTimeoutId !== null && typeof window !== 'undefined') {
     window.clearTimeout(activeTimeoutId);
     activeTimeoutId = null;
   }
-  if (sharedAudio) {
-    try {
-      sharedAudio.onended = null;
-      sharedAudio.onerror = null;
-      sharedAudio.onplaying = null;
-      sharedAudio.oncanplay = null;
-      sharedAudio.onloadedmetadata = null;
-      sharedAudio.ontimeupdate = null;
-      sharedAudio.pause();
-      sharedAudio.removeAttribute('src');
-      sharedAudio.load();
-    } catch {
-      // ignore cleanup errors
-    }
-  }
+  cleanupAudioElement(activeAudioEl);
+  cleanupAudioElement(sharedDirectAudio);
+  cleanupAudioElement(sharedBoostAudio);
+  activeAudioEl = null;
 }
 
 export const stopOnlineHindiAudio = stopOnlineAudio;
@@ -221,9 +306,9 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
     return;
   }
 
-  const audio = getSharedAudio();
+  const directEl = getDirectAudio();
   const chunks = splitTextForOnlineTts(text, lang, 155);
-  if (!audio || chunks.length === 0) {
+  if (!directEl || chunks.length === 0) {
     onFail();
     return;
   }
@@ -242,37 +327,51 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
     acc += c.length;
   }
 
-  const cleanupListeners = () => {
+  const clearElementListeners = (el: HTMLAudioElement | null) => {
     if (activeTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(activeTimeoutId);
       activeTimeoutId = null;
     }
-    audio.onended = null;
-    audio.onerror = null;
-    audio.onplaying = null;
-    audio.oncanplay = null;
-    audio.onloadedmetadata = null;
-    audio.ontimeupdate = null;
+    if (!el) return;
+    el.onended = null;
+    el.onerror = null;
+    el.onplaying = null;
+    el.oncanplay = null;
+    el.onloadedmetadata = null;
+    el.ontimeupdate = null;
   };
 
-  const playChunk = (idx: number) => {
+  const playChunk = (idx: number, allowProxy = true) => {
     if (myToken !== activePlayToken) return;
     if (idx >= chunks.length) {
-      cleanupListeners();
+      clearElementListeners(activeAudioEl);
+      activeAudioEl = null;
       onDone();
       return;
     }
 
     const chunk = chunks[idx];
-    const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
-      lang
-    )}&q=${encodeURIComponent(chunk)}`;
+    const useBoost = allowProxy && currentBoostLevel > 1;
+    const boostEl = useBoost ? ensureBoostAudio() : null;
+    const audio = boostEl || directEl;
+    const ttsUrl = boostEl
+      ? `/api/tts?tl=${encodeURIComponent(lang)}&q=${encodeURIComponent(chunk)}`
+      : `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
+          lang
+        )}&q=${encodeURIComponent(chunk)}`;
 
-    cleanupListeners();
+    clearElementListeners(activeAudioEl);
+    activeAudioEl = audio;
 
     const failNow = () => {
       if (myToken !== activePlayToken) return;
-      cleanupListeners();
+      clearElementListeners(audio);
+      // If same-origin boost proxy is unavailable, retry transparently on direct audio
+      if (boostEl) {
+        playChunk(idx, false);
+        return;
+      }
+      activeAudioEl = null;
       onFail();
     };
 
@@ -319,13 +418,17 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
     audio.onerror = failNow;
     audio.onended = () => {
       if (myToken !== activePlayToken) return;
-      playChunk(idx + 1);
+      playChunk(idx + 1, allowProxy);
     };
 
     try {
       audio.muted = false;
+      audio.volume = 1;
       audio.src = ttsUrl;
       audio.playbackRate = playbackRate;
+      if (boostEl && boostAudioCtx && boostAudioCtx.state === 'suspended') {
+        void boostAudioCtx.resume().catch(() => {});
+      }
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch(() => {
@@ -337,7 +440,7 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
     }
   };
 
-  playChunk(0);
+  playChunk(0, true);
 }
 
 export function speakHindiOnline(

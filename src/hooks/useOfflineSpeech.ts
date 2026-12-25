@@ -12,9 +12,11 @@ import {
   ONLINE_EN_IN_VOICE_ID,
   ONLINE_EN_US_VOICE_ID,
   ONLINE_HINDI_VOICE_ID,
+  VoiceBoostLevel,
   sanitizeEnglishTextForAudio,
   sanitizeHindiTextForAudio,
   sanitizeIndicTextForAudio,
+  setVoiceBoostLevel,
   speakTextOnline,
   stopOnlineAudio,
   unlockOnlineAudio,
@@ -88,6 +90,15 @@ export function useOfflineSpeech(
   const [pausedPosition, setPausedPosition] = useState<SpeechPosition | null>(null);
   const [autoStopLines, setAutoStopLines] = useState<number | null>(null);
   const [rate, setRate] = useState<number>(0.85);
+  const [voiceBoost, setVoiceBoostState] = useState<VoiceBoostLevel>(() => {
+    try {
+      const saved = Number(localStorage.getItem('padhoguide_voice_boost_v1'));
+      if (saved === 1.5 || saved === 2.2) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 1;
+  });
   const [voiceName, setVoiceNameState] = useState<string>(
     preferOnlineVoice ? ONLINE_EN_IN_VOICE_ID : ''
   );
@@ -133,6 +144,30 @@ export function useOfflineSpeech(
     voiceNameRef.current = name;
     setVoiceNameState(name);
   }, []);
+
+  useEffect(() => {
+    setVoiceBoostLevel(voiceBoost);
+    try {
+      localStorage.setItem('padhoguide_voice_boost_v1', String(voiceBoost));
+    } catch {
+      // ignore storage errors
+    }
+  }, [voiceBoost]);
+
+  const setVoiceBoost = useCallback(
+    (level: VoiceBoostLevel) => {
+      setVoiceBoostState(level);
+      setVoiceBoostLevel(level);
+      if (level > 1 && !preferOnlineVoice) {
+        setAudioNotice(
+          'वॉइस बूस्टर केवल ऑनलाइन आवाज़ को तेज़ करता है — ऑफ़लाइन आवाज़ फ़ोन के 100% वॉल्यूम तक सीमित है।'
+        );
+      } else {
+        setAudioNotice(null);
+      }
+    },
+    [preferOnlineVoice]
+  );
 
   const setHindiVoiceName = useCallback((name: string) => {
     userPickedHiRef.current = name !== ONLINE_HINDI_VOICE_ID;
@@ -1210,6 +1245,8 @@ export function useOfflineSpeech(
     setAutoStopLines,
     rate,
     setRate,
+    voiceBoost,
+    setVoiceBoost,
     voices,
     voiceName,
     setVoiceName,
