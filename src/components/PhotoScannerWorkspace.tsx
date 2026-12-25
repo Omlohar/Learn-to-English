@@ -4,7 +4,9 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
+  ClipboardPaste,
   Crop,
+  ExternalLink,
   Image as ImageIcon,
   RotateCcw,
   RotateCw,
@@ -64,6 +66,11 @@ const QUICK_RETRY_LANGS: Array<{ code: SourceLangCode; label: string }> = [
 
 type InputSubTab = 'photo' | 'samples' | 'paste';
 
+const GOOGLE_LENS_WEB_URL = 'https://lens.google.com/';
+// Opens the real Google Lens camera via the Google app on Android (falls back to web if unavailable)
+const GOOGLE_LENS_ANDROID_INTENT_URL =
+  'intent://lens#Intent;package=com.google.android.googlequicksearchbox;scheme=googleapp;S.browser_fallback_url=https%3A%2F%2Flens.google.com%2F;end';
+
 interface CropTrim {
   top: number;
   bottom: number;
@@ -100,7 +107,13 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   const langInfo = getTargetLanguage(targetLang);
   const srcSelectionLabel =
     sourceSelection === 'auto' ? 'ऑटो पहचान' : getSourceLanguage(sourceSelection).labelHi;
+  const isAndroid = useMemo(
+    () => typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent),
+    []
+  );
+  const googleLensHref = isAndroid ? GOOGLE_LENS_ANDROID_INTENT_URL : GOOGLE_LENS_WEB_URL;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const manualTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const cropBoxRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const lastSourceRef = useRef<'camera' | 'upload'>('camera');
@@ -117,6 +130,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   const [ocrProgress, setOcrProgress] = useState<number>(0);
   const [ocrStatus, setOcrStatus] = useState<string>('');
   const [ocrError, setOcrError] = useState<string>('');
+  const [pasteHint, setPasteHint] = useState<string>('');
   const [showQuickLangPicker, setShowQuickLangPicker] = useState<boolean>(false);
   const [lowConfidenceDraft, setLowConfidenceDraft] = useState<{
     confidence: number;
@@ -380,28 +394,84 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
     }
   };
 
-  const handleManualSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = manualText.trim();
-    if (!trimmed || isDetectingText) return;
+  const openRawTextChapter = useCallback(
+    async (rawText: string, customTitle?: string) => {
+      const trimmed = rawText.trim();
+      if (!trimmed || isDetectingText) return;
 
-    let detected: SourceLangCode = sourceSelection === 'auto' ? 'en' : sourceSelection;
-    if (sourceSelection === 'auto') {
-      const localDet = detectLanguageFromText(trimmed);
-      detected = localDet.lang;
-      if (preferOnline && localDet.confidence !== 'high') {
-        setIsDetectingText(true);
-        try {
-          const onlineDet = await detectLanguageOnline(trimmed);
-          if (onlineDet) detected = onlineDet;
-        } finally {
-          setIsDetectingText(false);
+      let detected: SourceLangCode = sourceSelection === 'auto' ? 'en' : sourceSelection;
+      if (sourceSelection === 'auto') {
+        const localDet = detectLanguageFromText(trimmed);
+        detected = localDet.lang;
+        if (preferOnline && localDet.confidence !== 'high') {
+          setIsDetectingText(true);
+          try {
+            const onlineDet = await detectLanguageOnline(trimmed);
+            if (onlineDet) detected = onlineDet;
+          } finally {
+            setIsDetectingText(false);
+          }
         }
       }
-    }
-    const label = getSourceLanguage(detected).labelHi;
-    onChapterReady(manualTitle.trim() || `मेरा ${label} पाठ`, trimmed, 'text', detected);
+      const label = getSourceLanguage(detected).labelHi;
+      const firstLine = trimmed.split('\n')[0]?.trim() || '';
+      const autoTitle =
+        customTitle?.trim() ||
+        (firstLine.length > 0
+          ? firstLine.length > 36
+            ? `${firstLine.slice(0, 36)}...`
+            : firstLine
+          : `मेरा ${label} पाठ`);
+      setPasteHint('');
+      onChapterReady(autoTitle, trimmed, 'text', detected);
+    },
+    [isDetectingText, onChapterReady, preferOnline, sourceSelection]
+  );
+
+  const handleManualSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await openRawTextChapter(manualText, manualTitle);
   };
+
+  const handleClipboardPasteRead = useCallback(
+    async (openImmediately: boolean) => {
+      setPasteHint('');
+      const focusPasteBox = (msg: string) => {
+        setSubTab('paste');
+        setPasteHint(msg);
+        window.setTimeout(() => {
+          manualTextareaRef.current?.focus();
+        }, 60);
+      };
+
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+        focusPasteBox('यहाँ ऑटो-पेस्ट उपलब्ध नहीं है — नीचे बॉक्स में दबाकर पेस्ट करें।');
+        return;
+      }
+
+      try {
+        const clipText = (await navigator.clipboard.readText()).trim();
+        if (!clipText) {
+          focusPasteBox(
+            'क्लिपबोर्ड खाली है — पहले Google Lens या कहीं से टेक्स्ट कॉपी करें, फिर यहाँ पेस्ट करें।'
+          );
+          return;
+        }
+        setManualText(clipText);
+        if (openImmediately) {
+          await openRawTextChapter(clipText);
+        } else {
+          setSubTab('paste');
+          setPasteHint('कॉपी किया गया टेक्स्ट भर दिया गया है।');
+        }
+      } catch {
+        focusPasteBox(
+          'क्लिपबोर्ड की अनुमति नहीं मिली — नीचे बॉक्स में दबाकर (या Ctrl+V से) टेक्स्ट पेस्ट करें।'
+        );
+      }
+    },
+    [openRawTextChapter]
+  );
 
   const updateTrim = (side: keyof CropTrim, val: number) => {
     setCropTrim((prev) => {
@@ -508,6 +578,28 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
           >
             <Upload className="h-4 w-4 shrink-0" />
             गैलरी से चुनें
+          </button>
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <a
+            href={googleLensHref}
+            target={isAndroid ? undefined : '_blank'}
+            rel={isAndroid ? undefined : 'noopener noreferrer'}
+            title="हाथ से लिखे, तिरछे या कठिन पेज के लिए Google Lens कैमरा ऐप खोलें"
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
+          >
+            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            Google Lens खोलें
+          </a>
+          <button
+            type="button"
+            onClick={() => void handleClipboardPasteRead(true)}
+            disabled={isDetectingText}
+            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
+          >
+            <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
+            पेस्ट करके पढ़ें
           </button>
         </div>
 
@@ -1009,12 +1101,38 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         </section>
       )}
 
-      {/* Tab 3: Paste English Paragraph */}
+      {/* Tab 3: Paste Paragraph */}
       {subTab === 'paste' && (
         <form
           onSubmit={handleManualSubmit}
           className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5"
         >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => void handleClipboardPasteRead(false)}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
+              कॉपी किया टेक्स्ट पेस्ट करें
+            </button>
+            <a
+              href={googleLensHref}
+              target={isAndroid ? undefined : '_blank'}
+              rel={isAndroid ? undefined : 'noopener noreferrer'}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+            >
+              <ExternalLink className="h-3 w-3 shrink-0" />
+              Google Lens
+            </a>
+          </div>
+
+          {pasteHint && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-950">
+              {pasteHint}
+            </p>
+          )}
+
           <input
             type="text"
             value={manualTitle}
@@ -1024,10 +1142,14 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
           />
 
           <textarea
+            ref={manualTextareaRef}
             value={manualText}
-            onChange={(e) => setManualText(e.target.value)}
+            onChange={(e) => {
+              setManualText(e.target.value);
+              if (pasteHint) setPasteHint('');
+            }}
             rows={6}
-            placeholder="इंग्लिश, संस्कृत या किसी भी विश्व भाषा का पैराग्राफ यहाँ पेस्ट करें (भाषा ऑटो पहचान ली जाएगी)..."
+            placeholder="Google Lens या कहीं से कॉपी किया हुआ पैराग्राफ यहाँ पेस्ट करें (भाषा ऑटो पहचान ली जाएगी)..."
             className="w-full rounded-xl border border-slate-300 p-3 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
           />
 
