@@ -1045,22 +1045,32 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  setVoiceBoost(voiceBoost === 1 ? 1.5 : voiceBoost === 1.5 ? 2.2 : 1)
+                  setVoiceBoost(
+                    voiceBoost === 1 ? 2 : voiceBoost === 2 ? 3 : voiceBoost === 3 ? 4 : 1
+                  )
                 }
-                title="वॉइस बूस्टर (ऑनलाइन आवाज़ तेज़ करें)"
-                aria-label={`वॉइस बूस्टर ${voiceBoost === 1 ? '1× सामान्य' : voiceBoost === 1.5 ? '1.5× तेज़' : '2× बूस्ट'}`}
+                title="वॉइस बूस्टर (ऑनलाइन आवाज़ 4× तक तेज़ करें)"
+                aria-label={`वॉइस बूस्टर ${
+                  voiceBoost === 1
+                    ? '1× सामान्य'
+                    : voiceBoost === 2
+                      ? '2× तेज़'
+                      : voiceBoost === 3
+                        ? '3× ज़्यादा तेज़'
+                        : '4× अधिकतम बूस्ट'
+                }`}
                 className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  voiceBoost === 2.2
-                    ? 'border-amber-500 bg-amber-500 text-white shadow-xs'
-                    : voiceBoost === 1.5
-                      ? 'border-blue-600 bg-blue-50 text-blue-800'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  voiceBoost === 4
+                    ? 'border-amber-600 bg-amber-500 text-white shadow-xs'
+                    : voiceBoost === 3
+                      ? 'border-indigo-500 bg-indigo-600 text-white shadow-xs'
+                      : voiceBoost === 2
+                        ? 'border-blue-600 bg-blue-50 text-blue-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
                 <Megaphone className="h-3.5 w-3.5 shrink-0" />
-                <span className="tabular-nums">
-                  {voiceBoost === 1 ? '1×' : voiceBoost === 1.5 ? '1.5×' : '2×'}
-                </span>
+                <span className="tabular-nums">{`${voiceBoost}×`}</span>
               </button>
             </div>
           )}

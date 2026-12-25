@@ -113,7 +113,7 @@ export function splitHindiForTts(raw: string, maxLen = 155): string[] {
   return splitTextForOnlineTts(raw, 'hi', maxLen);
 }
 
-export type VoiceBoostLevel = 1 | 1.5 | 2.2;
+export type VoiceBoostLevel = 1 | 2 | 3 | 4;
 
 let currentBoostLevel: VoiceBoostLevel = 1;
 let sharedDirectAudio: HTMLAudioElement | null = null;
@@ -125,6 +125,16 @@ let boostGraphReady = false;
 let audioUnlocked = false;
 let activePlayToken = 0;
 let activeTimeoutId: number | null = null;
+
+function cancelBrowserSpeechSynthesis(): void {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore synth cancel errors
+    }
+  }
+}
 
 function getDirectAudio(): HTMLAudioElement | null {
   if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
@@ -159,19 +169,37 @@ function ensureBoostAudio(): HTMLAudioElement | null {
     }
     if (!boostGraphReady && boostAudioCtx && sharedBoostAudio) {
       const source = boostAudioCtx.createMediaElementSource(sharedBoostAudio);
-      const gain = boostAudioCtx.createGain();
-      const compressor = boostAudioCtx.createDynamicsCompressor();
-      // Gentle speech limiter so 1.5x–2.2x boost stays loud & crisp without clipping
-      compressor.threshold.value = -10;
-      compressor.knee.value = 12;
-      compressor.ratio.value = 10;
-      compressor.attack.value = 0.003;
-      compressor.release.value = 0.14;
+      // Cut sub-bass rumble so laptop/phone speakers sound noticeably louder and clearer
+      const highpass = boostAudioCtx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = 85;
+      highpass.Q.value = 0.7;
 
+      // Stage 1: gentle speech leveler before gain so quiet syllables rise cleanly
+      const leveler = boostAudioCtx.createDynamicsCompressor();
+      leveler.threshold.value = -18;
+      leveler.knee.value = 12;
+      leveler.ratio.value = 4;
+      leveler.attack.value = 0.004;
+      leveler.release.value = 0.15;
+
+      // Stage 2: progressive linear boost (2x = +6dB, 3x = +9.5dB, 4x = +12dB)
+      const gain = boostAudioCtx.createGain();
       gain.gain.value = currentBoostLevel;
-      source.connect(gain);
-      gain.connect(compressor);
-      compressor.connect(boostAudioCtx.destination);
+
+      // Stage 3: brickwall peak limiter after gain prevents harsh clipping/cracking at 4x
+      const safetyLimiter = boostAudioCtx.createDynamicsCompressor();
+      safetyLimiter.threshold.value = -1.5;
+      safetyLimiter.knee.value = 3;
+      safetyLimiter.ratio.value = 20;
+      safetyLimiter.attack.value = 0.001;
+      safetyLimiter.release.value = 0.08;
+
+      source.connect(highpass);
+      highpass.connect(leveler);
+      leveler.connect(gain);
+      gain.connect(safetyLimiter);
+      safetyLimiter.connect(boostAudioCtx.destination);
 
       boostGainNode = gain;
       boostGraphReady = true;
@@ -217,10 +245,11 @@ export function unlockOnlineAudio(): void {
     void boostAudioCtx.resume().catch(() => {});
   }
 
-  if (audioUnlocked) return;
+  if (audioUnlocked || activeAudioEl) return;
   const audio = getDirectAudio();
   if (!audio) return;
 
+  const unlockToken = activePlayToken;
   try {
     audio.muted = true;
     audio.src = SILENT_WAV_DATA_URL;
@@ -228,37 +257,47 @@ export function unlockOnlineAudio(): void {
     if (p && typeof p.then === 'function') {
       p.then(() => {
         audioUnlocked = true;
-        if (audio.src === SILENT_WAV_DATA_URL) {
+        if (activePlayToken === unlockToken && audio.src === SILENT_WAV_DATA_URL) {
           audio.pause();
           audio.muted = false;
         }
       }).catch(() => {
-        audio.muted = false;
+        if (activePlayToken === unlockToken) {
+          audio.muted = false;
+        }
       });
     } else {
       audioUnlocked = true;
-      audio.pause();
-      audio.muted = false;
+      if (activePlayToken === unlockToken) {
+        audio.pause();
+        audio.muted = false;
+      }
     }
   } catch {
-    audio.muted = false;
+    if (activePlayToken === unlockToken) {
+      audio.muted = false;
+    }
   }
 }
 
 export const unlockOnlineHindiAudio = unlockOnlineAudio;
 
-function cleanupAudioElement(audio: HTMLAudioElement | null): void {
+function clearElementListeners(audio: HTMLAudioElement | null): void {
   if (!audio) return;
+  audio.onended = null;
+  audio.onerror = null;
+  audio.onplaying = null;
+  audio.oncanplay = null;
+  audio.onloadedmetadata = null;
+  audio.ontimeupdate = null;
+}
+
+function stopAudioElement(audio: HTMLAudioElement | null): void {
+  if (!audio) return;
+  clearElementListeners(audio);
   try {
-    audio.onended = null;
-    audio.onerror = null;
-    audio.onplaying = null;
-    audio.oncanplay = null;
-    audio.onloadedmetadata = null;
-    audio.ontimeupdate = null;
     audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
+    audio.currentTime = 0;
   } catch {
     // ignore cleanup errors
   }
@@ -270,9 +309,9 @@ export function stopOnlineAudio(): void {
     window.clearTimeout(activeTimeoutId);
     activeTimeoutId = null;
   }
-  cleanupAudioElement(activeAudioEl);
-  cleanupAudioElement(sharedDirectAudio);
-  cleanupAudioElement(sharedBoostAudio);
+  stopAudioElement(activeAudioEl);
+  stopAudioElement(sharedDirectAudio);
+  stopAudioElement(sharedBoostAudio);
   activeAudioEl = null;
 }
 
@@ -294,9 +333,8 @@ export interface OnlineTtsOptions {
 }
 
 /**
- * Speaks Hindi or English text via keyless Google Translate TTS MP3 audio stream.
- * Splits long text into <=155 char chunks and calls onFail if offline/blocked
- * so the caller can fall back seamlessly to local speechSynthesis.
+ * Speaks text via same-origin /api/tts (when boosted 2x–4x) or Google Translate TTS MP3 stream.
+ * Strict single-voice mutex prevents overlapping audio or double voices on laptop/desktop browsers.
  */
 export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
   const { lang, rate, onDone, onFail, onProgress } = opts;
@@ -313,7 +351,10 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
     return;
   }
 
+  // Silence EVERY possible audio source (both HTML audio elements and browser speech queue)
   stopOnlineAudio();
+  cancelBrowserSpeechSynthesis();
+
   const myToken = activePlayToken;
   const playbackRate = toAudioPlaybackRate(rate);
   const totalChars = Math.max(
@@ -327,24 +368,18 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
     acc += c.length;
   }
 
-  const clearElementListeners = (el: HTMLAudioElement | null) => {
+  const clearLoadTimeout = () => {
     if (activeTimeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(activeTimeoutId);
       activeTimeoutId = null;
     }
-    if (!el) return;
-    el.onended = null;
-    el.onerror = null;
-    el.onplaying = null;
-    el.oncanplay = null;
-    el.onloadedmetadata = null;
-    el.ontimeupdate = null;
   };
 
   const playChunk = (idx: number, allowProxy = true) => {
     if (myToken !== activePlayToken) return;
     if (idx >= chunks.length) {
-      clearElementListeners(activeAudioEl);
+      clearLoadTimeout();
+      stopAudioElement(activeAudioEl);
       activeAudioEl = null;
       onDone();
       return;
@@ -360,13 +395,20 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
           lang
         )}&q=${encodeURIComponent(chunk)}`;
 
-    clearElementListeners(activeAudioEl);
+    // Ensure the OTHER audio element is completely paused before starting this one
+    clearLoadTimeout();
+    stopAudioElement(sharedDirectAudio);
+    stopAudioElement(sharedBoostAudio);
     activeAudioEl = audio;
 
+    // Per-attempt settled guard prevents onerror + playPromise.catch + timeout from firing twice!
+    let settled = false;
+
     const failNow = () => {
-      if (myToken !== activePlayToken) return;
-      clearElementListeners(audio);
-      // If same-origin boost proxy is unavailable, retry transparently on direct audio
+      if (settled || myToken !== activePlayToken) return;
+      settled = true;
+      clearLoadTimeout();
+      stopAudioElement(audio);
       if (boostEl) {
         playChunk(idx, false);
         return;
@@ -381,25 +423,22 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
       }, 8000);
     }
 
-    const clearLoadTimeout = () => {
-      if (activeTimeoutId !== null && typeof window !== 'undefined') {
-        window.clearTimeout(activeTimeoutId);
-        activeTimeoutId = null;
-      }
-    };
-
     audio.onloadedmetadata = () => {
-      if (myToken !== activePlayToken) return;
+      if (settled || myToken !== activePlayToken) return;
       try {
         audio.playbackRate = playbackRate;
       } catch {
         // ignore unsupported playbackRate error
       }
     };
-    audio.oncanplay = clearLoadTimeout;
+    audio.oncanplay = () => {
+      if (!settled && myToken === activePlayToken) clearLoadTimeout();
+    };
     audio.onplaying = () => {
+      if (settled || myToken !== activePlayToken) return;
       clearLoadTimeout();
       audioUnlocked = true;
+      cancelBrowserSpeechSynthesis();
       try {
         audio.playbackRate = playbackRate;
       } catch {
@@ -407,7 +446,7 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
       }
     };
     audio.ontimeupdate = () => {
-      if (myToken !== activePlayToken || !onProgress) return;
+      if (settled || myToken !== activePlayToken || !onProgress) return;
       const dur = audio.duration;
       if (Number.isFinite(dur) && dur > 0) {
         const chunkProg = Math.min(1, Math.max(0, audio.currentTime / dur));
@@ -415,9 +454,14 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
         onProgress(Math.min(1, Math.max(0, overall)));
       }
     };
-    audio.onerror = failNow;
+    audio.onerror = () => {
+      failNow();
+    };
     audio.onended = () => {
-      if (myToken !== activePlayToken) return;
+      if (settled || myToken !== activePlayToken) return;
+      settled = true;
+      clearLoadTimeout();
+      clearElementListeners(audio);
       playChunk(idx + 1, allowProxy);
     };
 

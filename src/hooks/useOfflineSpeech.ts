@@ -93,7 +93,10 @@ export function useOfflineSpeech(
   const [voiceBoost, setVoiceBoostState] = useState<VoiceBoostLevel>(() => {
     try {
       const saved = Number(localStorage.getItem('padhoguide_voice_boost_v1'));
-      if (saved === 1.5 || saved === 2.2) return saved;
+      if (saved === 2 || saved === 3 || saved === 4) return saved;
+      // Migrate older boost values saved before the 4x upgrade
+      if (saved === 1.5) return 2;
+      if (saved === 2.2) return 3;
     } catch {
       // ignore storage errors
     }
@@ -116,6 +119,7 @@ export function useOfflineSpeech(
   const prevTargetLangRef = useRef<TargetLangCode>(targetLang);
   const prevSourceLangRef = useRef<SourceLangCode>(sourceLang);
   const cancelledRef = useRef(false);
+  const playbackSessionRef = useRef(0);
   const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const gapTimerRef = useRef<number | null>(null);
   const currentPosRef = useRef<SpeechPosition>({
@@ -220,6 +224,8 @@ export function useOfflineSpeech(
         prevSourceLangRef.current = sourceLang;
         userPickedEnRef.current = false;
         setAudioNotice(null);
+        playbackSessionRef.current += 1;
+        activeUtteranceRef.current = null;
         stopOnlineAudio();
         if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
           window.speechSynthesis.cancel();
@@ -230,6 +236,8 @@ export function useOfflineSpeech(
         prevTargetLangRef.current = targetLang;
         userPickedHiRef.current = false;
         setAudioNotice(null);
+        playbackSessionRef.current += 1;
+        activeUtteranceRef.current = null;
         stopOnlineAudio();
         if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
           window.speechSynthesis.cancel();
@@ -311,6 +319,8 @@ export function useOfflineSpeech(
 
   useEffect(() => {
     return () => {
+      playbackSessionRef.current += 1;
+      activeUtteranceRef.current = null;
       if (gapTimerRef.current !== null) {
         window.clearTimeout(gapTimerRef.current);
         gapTimerRef.current = null;
@@ -323,6 +333,7 @@ export function useOfflineSpeech(
   }, []);
 
   const clearTimersAndCancel = useCallback(() => {
+    playbackSessionRef.current += 1;
     if (gapTimerRef.current !== null) {
       window.clearTimeout(gapTimerRef.current);
       gapTimerRef.current = null;
@@ -434,9 +445,19 @@ export function useOfflineSpeech(
 
   const safeSpeak = useCallback((utterance: SpeechSynthesisUtterance) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    if (window.speechSynthesis.paused) {
-      window.speechSynthesis.resume();
+    // Always silence online MP3 playback and any queued browser speech before starting a new utterance
+    stopOnlineAudio();
+    try {
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+      }
+      if (window.speechSynthesis.paused) {
+        window.speechSynthesis.resume();
+      }
+    } catch {
+      // ignore synth queue cleanup errors
     }
+    activeUtteranceRef.current = utterance;
     window.speechSynthesis.speak(utterance);
   }, []);
 
@@ -466,31 +487,40 @@ export function useOfflineSpeech(
       onWordOffset?: (charOffsetInStr: number) => void
     ) => {
       if (cancelledRef.current) return;
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         onFail();
         return;
       }
       const uEn = createUtterance(enStr, customRate, false);
-      activeUtteranceRef.current = uEn;
       uEn.onboundary = (event) => {
-        if (!cancelledRef.current && event.name === 'word' && onWordOffset) {
+        if (isCurrent() && activeUtteranceRef.current === uEn && event.name === 'word' && onWordOffset) {
           onWordOffset(event.charIndex);
         }
       };
       uEn.onend = () => {
-        if (!cancelledRef.current) onDone();
+        if (isCurrent() && activeUtteranceRef.current === uEn) onDone();
       };
-      uEn.onerror = () => {
-        if (cancelledRef.current) return;
+      uEn.onerror = (event) => {
+        if (!isCurrent() || activeUtteranceRef.current !== uEn) return;
+        const errCode = (event as SpeechSynthesisErrorEvent | undefined)?.error;
+        if (errCode === 'canceled' || errCode === 'interrupted') return;
         if (uEn.voice && !uEn.voice.localService) {
           const localU = createUtterance(enStr, customRate, true);
-          activeUtteranceRef.current = localU;
-          localU.onboundary = uEn.onboundary;
-          localU.onend = () => {
-            if (!cancelledRef.current) onDone();
+          localU.onboundary = (bEvent) => {
+            if (isCurrent() && activeUtteranceRef.current === localU && bEvent.name === 'word' && onWordOffset) {
+              onWordOffset(bEvent.charIndex);
+            }
           };
-          localU.onerror = () => {
-            if (!cancelledRef.current) onFail();
+          localU.onend = () => {
+            if (isCurrent() && activeUtteranceRef.current === localU) onDone();
+          };
+          localU.onerror = (lErr) => {
+            if (!isCurrent() || activeUtteranceRef.current !== localU) return;
+            const localCode = (lErr as SpeechSynthesisErrorEvent | undefined)?.error;
+            if (localCode === 'canceled' || localCode === 'interrupted') return;
+            onFail();
           };
           safeSpeak(localU);
           return;
@@ -511,21 +541,23 @@ export function useOfflineSpeech(
       onWordOffset?: (charOffsetInStr: number) => void
     ) => {
       if (cancelledRef.current) return;
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       if (shouldUseOnlineEnglish) {
         speakTextOnline(enStr, {
           lang: onlineEnLang,
           rate: customRate ?? rate,
           onDone: () => {
-            if (!cancelledRef.current) onDone();
+            if (isCurrent()) onDone();
           },
           onFail: () => {
-            if (!cancelledRef.current) {
+            if (isCurrent()) {
               speakEnglishViaSynth(enStr, onDone, onFail, customRate, onWordOffset);
             }
           },
           onProgress: onWordOffset
             ? (ratio) => {
-                if (!cancelledRef.current) {
+                if (isCurrent()) {
                   onWordOffset(estimateWordCharOffset(enStr, ratio));
                 }
               }
@@ -541,6 +573,8 @@ export function useOfflineSpeech(
   const speakHindiViaSynth = useCallback(
     (hindiStr: string, onDone: () => void, onFail: () => void) => {
       if (cancelledRef.current) return;
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         setAudioNotice(
           `${langInfo.labelHi} आवाज़ अभी उपलब्ध नहीं है। इंटरनेट जाँचें या "ऑनलाइन" मोड चुनें।`
@@ -565,20 +599,23 @@ export function useOfflineSpeech(
         return;
       }
       const uHi = createHindiUtterance(hindiStr, undefined, false);
-      activeUtteranceRef.current = uHi;
       uHi.onend = () => {
-        if (!cancelledRef.current) onDone();
+        if (isCurrent() && activeUtteranceRef.current === uHi) onDone();
       };
-      uHi.onerror = () => {
-        if (cancelledRef.current) return;
+      uHi.onerror = (event) => {
+        if (!isCurrent() || activeUtteranceRef.current !== uHi) return;
+        const errCode = (event as SpeechSynthesisErrorEvent | undefined)?.error;
+        if (errCode === 'canceled' || errCode === 'interrupted') return;
         if (uHi.voice && !uHi.voice.localService) {
           const localU = createHindiUtterance(hindiStr, undefined, true);
-          activeUtteranceRef.current = localU;
           localU.onend = () => {
-            if (!cancelledRef.current) onDone();
+            if (isCurrent() && activeUtteranceRef.current === localU) onDone();
           };
-          localU.onerror = () => {
-            if (!cancelledRef.current) onFail();
+          localU.onerror = (lErr) => {
+            if (!isCurrent() || activeUtteranceRef.current !== localU) return;
+            const localCode = (lErr as SpeechSynthesisErrorEvent | undefined)?.error;
+            if (localCode === 'canceled' || localCode === 'interrupted') return;
+            onFail();
           };
           safeSpeak(localU);
           return;
@@ -593,6 +630,8 @@ export function useOfflineSpeech(
   const speakHindiUnified = useCallback(
     (hindiStr: string, onDone: () => void, onFail: () => void) => {
       if (cancelledRef.current) return;
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       const trimmed = hindiStr.trim();
       // Ironclad guard: NEVER feed wrong-script text (like Hindi Devanagari) to a non-Devanagari voice
       if (!trimmed || (!langInfo.isDevanagari && !matchesLanguageScript(trimmed, targetLang))) {
@@ -605,10 +644,10 @@ export function useOfflineSpeech(
           lang: langInfo.onlineTtsCode,
           rate,
           onDone: () => {
-            if (!cancelledRef.current) onDone();
+            if (isCurrent()) onDone();
           },
           onFail: () => {
-            if (!cancelledRef.current) {
+            if (isCurrent()) {
               speakHindiViaSynth(trimmed, onDone, onFail);
             }
           },
@@ -626,6 +665,8 @@ export function useOfflineSpeech(
       unlockOnlineAudio();
       cancelledRef.current = false;
       clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       setIsSpeakingAll(false);
       setIsPaused(false);
       setActivePhase('en');
@@ -633,7 +674,7 @@ export function useOfflineSpeech(
       setActiveSentenceRange(null);
       setActiveWordCharIndex(null);
       const done = () => {
-        if (!cancelledRef.current) setActivePhase(null);
+        if (isCurrent()) setActivePhase(null);
       };
 
       const speakRate = Math.max(0.65, rate - 0.1);
@@ -653,7 +694,7 @@ export function useOfflineSpeech(
         const onlineCode = overrideSourceLang === 'sa' ? 'hi' : oInfo.onlineTtsCode;
 
         const playViaSynth = () => {
-          if (cancelledRef.current || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+          if (!isCurrent() || typeof window === 'undefined' || !('speechSynthesis' in window)) {
             done();
             return;
           }
@@ -667,8 +708,12 @@ export function useOfflineSpeech(
             u.voice = match;
             u.lang = match.lang.replace('_', '-');
           }
-          u.onend = done;
-          u.onerror = done;
+          u.onend = () => {
+            if (isCurrent() && activeUtteranceRef.current === u) done();
+          };
+          u.onerror = () => {
+            if (isCurrent() && activeUtteranceRef.current === u) done();
+          };
           safeSpeak(u);
         };
 
@@ -697,19 +742,21 @@ export function useOfflineSpeech(
       unlockOnlineAudio();
       cancelledRef.current = false;
       clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       setIsSpeakingAll(false);
       setIsPaused(false);
       setActivePhase('en');
       const clean = word.toLowerCase().trim();
       const done = () => {
-        if (!cancelledRef.current) setActivePhase(null);
+        if (isCurrent()) setActivePhase(null);
       };
       speakEnglishUnified(
         clean,
         () => {
-          if (cancelledRef.current) return;
+          if (!isCurrent()) return;
           gapTimerRef.current = window.setTimeout(() => {
-            if (cancelledRef.current) return;
+            if (!isCurrent()) return;
             speakEnglishUnified(clean, done, done, 0.85);
           }, 220);
         },
@@ -727,20 +774,22 @@ export function useOfflineSpeech(
       unlockOnlineAudio();
       cancelledRef.current = false;
       clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       setIsSpeakingAll(false);
       setIsPaused(false);
       setActivePhase('en');
 
       const parts = chunks.map((p) => p.trim()).filter(Boolean);
       const done = () => {
-        if (!cancelledRef.current) setActivePhase(null);
+        if (isCurrent()) setActivePhase(null);
       };
 
       const speakPart = (idx: number) => {
-        if (cancelledRef.current) return;
+        if (!isCurrent()) return;
         if (idx >= parts.length) {
           gapTimerRef.current = window.setTimeout(() => {
-            if (cancelledRef.current) return;
+            if (!isCurrent()) return;
             speakEnglishUnified(fullWord.toLowerCase(), done, done, 0.82);
           }, 220);
           return;
@@ -749,12 +798,12 @@ export function useOfflineSpeech(
         speakEnglishViaSynth(
           parts[idx].toLowerCase(),
           () => {
-            if (!cancelledRef.current) {
+            if (isCurrent()) {
               gapTimerRef.current = window.setTimeout(() => speakPart(idx + 1), 160);
             }
           },
           () => {
-            if (!cancelledRef.current) {
+            if (isCurrent()) {
               gapTimerRef.current = window.setTimeout(() => speakPart(idx + 1), 160);
             }
           },
@@ -774,12 +823,14 @@ export function useOfflineSpeech(
       unlockOnlineAudio();
       cancelledRef.current = false;
       clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       setIsSpeakingAll(false);
       setIsPaused(false);
       setActivePhase('hi');
       const pron = wordToDevanagari(word);
       const done = () => {
-        if (!cancelledRef.current) setActivePhase(null);
+        if (isCurrent()) setActivePhase(null);
       };
       if (targetLang === 'hi') {
         const spokenHi =
@@ -805,6 +856,8 @@ export function useOfflineSpeech(
       unlockOnlineAudio();
       cancelledRef.current = false;
       clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       setIsSpeakingAll(false);
       setIsPaused(false);
       setActivePhase('hi');
@@ -812,7 +865,7 @@ export function useOfflineSpeech(
       setActiveSentenceRange(null);
       setActiveWordCharIndex(null);
       const done = () => {
-        if (!cancelledRef.current) setActivePhase(null);
+        if (isCurrent()) setActivePhase(null);
       };
       speakHindiUnified(hindiText, done, done);
     },
@@ -826,6 +879,8 @@ export function useOfflineSpeech(
       unlockOnlineAudio();
       cancelledRef.current = false;
       clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       setIsSpeakingAll(false);
       setIsPaused(false);
       setActivePhase('en');
@@ -833,7 +888,7 @@ export function useOfflineSpeech(
       setActiveSentenceRange(null);
       setActiveWordCharIndex(null);
       const done = () => {
-        if (!cancelledRef.current) setActivePhase(null);
+        if (isCurrent()) setActivePhase(null);
       };
       speakEnglishUnified(englishText, done, done);
     },
@@ -847,11 +902,14 @@ export function useOfflineSpeech(
       unlockOnlineAudio();
       cancelledRef.current = false;
       clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       setIsSpeakingAll(false);
       setIsPaused(false);
 
       const step = (idx: number) => {
-        if (cancelledRef.current || idx >= items.length) {
+        if (!isCurrent()) return;
+        if (idx >= items.length) {
           setActivePhase(null);
           return;
         }
@@ -859,18 +917,18 @@ export function useOfflineSpeech(
         setActivePhase('en');
 
         const nextItem = () => {
-          if (cancelledRef.current) return;
+          if (!isCurrent()) return;
           gapTimerRef.current = window.setTimeout(() => step(idx + 1), 220);
         };
 
         const speakHindiForWord = () => {
-          if (cancelledRef.current) return;
+          if (!isCurrent()) return;
           if (!item.hindi) {
             nextItem();
             return;
           }
           gapTimerRef.current = window.setTimeout(() => {
-            if (cancelledRef.current) return;
+            if (!isCurrent()) return;
             setActivePhase('hi');
             speakHindiUnified(item.hindi, nextItem, nextItem);
           }, 220);
@@ -890,6 +948,8 @@ export function useOfflineSpeech(
       unlockOnlineAudio();
       cancelledRef.current = false;
       clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       setIsSpeakingAll(false);
       setIsPaused(false);
       setStartMarker({ blockIndex: index, sentenceIndex: 0, charOffset: 0 });
@@ -898,6 +958,7 @@ export function useOfflineSpeech(
       setActiveWordCharIndex(null);
 
       const clearActive = () => {
+        if (!isCurrent()) return;
         activeUtteranceRef.current = null;
         setActivePhase(null);
         setActiveLineIndex(null);
@@ -917,9 +978,9 @@ export function useOfflineSpeech(
       speakEnglishUnified(
         lineText,
         () => {
-          if (!cancelledRef.current && mode === 'both' && hindiText?.trim()) {
+          if (isCurrent() && mode === 'both' && hindiText?.trim()) {
             gapTimerRef.current = window.setTimeout(() => {
-              if (cancelledRef.current) return;
+              if (!isCurrent()) return;
               setActivePhase('hi');
               setActiveWordCharIndex(null);
               speakHindiUnified(hindiText, clearActive, clearActive);
@@ -931,7 +992,7 @@ export function useOfflineSpeech(
         clearActive,
         undefined,
         (offset) => {
-          setActiveWordCharIndex(offset);
+          if (isCurrent()) setActiveWordCharIndex(offset);
         }
       );
     },
@@ -956,6 +1017,8 @@ export function useOfflineSpeech(
       unlockOnlineAudio();
       cancelledRef.current = false;
       clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       savedBlocksRef.current = blocks;
       if (hindiBlocks) savedHindiBlocksRef.current = hindiBlocks;
       if (hindiSentencesPerBlock) savedHindiSentencesRef.current = hindiSentencesPerBlock;
@@ -1058,16 +1121,15 @@ export function useOfflineSpeech(
       }
 
       const speakQueueItem = (qIdx: number, spokenCount: number) => {
-        if (cancelledRef.current || qIdx >= queue.length) {
-          if (!cancelledRef.current) {
-            setIsSpeakingAll(false);
-            setIsPaused(false);
-            setActivePhase(null);
-            setPausedPosition(null);
-            setActiveLineIndex(null);
-            setActiveSentenceRange(null);
-            setActiveWordCharIndex(null);
-          }
+        if (!isCurrent()) return;
+        if (qIdx >= queue.length) {
+          setIsSpeakingAll(false);
+          setIsPaused(false);
+          setActivePhase(null);
+          setPausedPosition(null);
+          setActiveLineIndex(null);
+          setActiveSentenceRange(null);
+          setActiveWordCharIndex(null);
           return;
         }
 
@@ -1110,9 +1172,9 @@ export function useOfflineSpeech(
         setActiveWordCharIndex(item.charOffset);
 
         const advanceNext = () => {
-          if (!cancelledRef.current) {
+          if (isCurrent()) {
             gapTimerRef.current = window.setTimeout(() => {
-              if (!cancelledRef.current) {
+              if (isCurrent()) {
                 speakQueueItem(qIdx + 1, spokenCount + 1);
               }
             }, 220);
@@ -1120,7 +1182,7 @@ export function useOfflineSpeech(
         };
 
         const handleErr = () => {
-          if (!cancelledRef.current) {
+          if (isCurrent()) {
             activeUtteranceRef.current = null;
             setActivePhase(null);
             setIsSpeakingAll(false);
@@ -1145,9 +1207,9 @@ export function useOfflineSpeech(
           item.text,
           mode === 'both' && item.hindiText
             ? () => {
-                if (cancelledRef.current) return;
+                if (!isCurrent()) return;
                 gapTimerRef.current = window.setTimeout(() => {
-                  if (cancelledRef.current) return;
+                  if (!isCurrent()) return;
                   setActivePhase('hi');
                   setActiveWordCharIndex(null);
                   speakHindiUnified(item.hindiText, advanceNext, handleErr);
@@ -1157,6 +1219,7 @@ export function useOfflineSpeech(
           handleErr,
           undefined,
           (offsetInSlice) => {
+            if (!isCurrent()) return;
             const absOffset = item.charOffset + offsetInSlice;
             currentPosRef.current = {
               blockIndex: item.blockIndex,
