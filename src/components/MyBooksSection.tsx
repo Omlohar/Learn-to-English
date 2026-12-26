@@ -29,6 +29,7 @@ import {
   SourceLangSelection,
   getSourceLanguage,
 } from '../engine/languages';
+import { getDisplayCategory, useUiLang } from '../engine/uiLang';
 
 interface MyBooksSectionProps {
   books: BookRecord[];
@@ -88,6 +89,14 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
   onToggleChapterCompleted,
   onOpenBookChapter,
 }) => {
+  const { uiLang, t } = useUiLang();
+  const langDisplay = (code: SourceLangSelection) => {
+    if (code === 'auto') return t.autoDetectOpt;
+    const info = getSourceLanguage(code);
+    return uiLang === 'en' ? info.nativeName : info.labelHi;
+  };
+  const uiMsg = (en: string, gu: string, hi: string) =>
+    uiLang === 'en' ? en : uiLang === 'gu' ? gu : hi;
   const txtFileInputRef = useRef<HTMLInputElement | null>(null);
   const addChaptersFileRef = useRef<HTMLInputElement | null>(null);
   const addTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -233,18 +242,36 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
   ) => {
     onMsg('');
     if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
-      onMsg('यहाँ ऑटो-पेस्ट उपलब्ध नहीं है — नीचे बॉक्स में देर तक दबाकर पेस्ट करें।');
+      onMsg(
+        uiMsg(
+          'Auto-paste is unavailable here — long-press inside the box below to paste.',
+          'અહીં ઓટો-પેસ્ટ ઉપલબ્ધ નથી — નીચેના બોક્સમાં દબાવી રાખીને પેસ્ટ કરો.',
+          'यहाँ ऑटो-पेस्ट उपलब्ध नहीं है — नीचे बॉक्स में देर तक दबाकर पेस्ट करें।'
+        )
+      );
       return;
     }
     try {
       const clip = (await navigator.clipboard.readText()).trim();
       if (!clip) {
-        onMsg('क्लिपबोर्ड खाली है — पहले Google Lens या कहीं से टेक्स्ट कॉपी करें।');
+        onMsg(
+          uiMsg(
+            'Clipboard is empty — copy text from Google Lens or anywhere first.',
+            'ક્લિપબોર્ડ ખાલી છે — પહેલા Google Lens કે ગમે ત્યાંથી ટેક્સ્ટ કોપી કરો.',
+            'क्लिपबोर्ड खाली है — पहले Google Lens या कहीं से टेक्स्ट कॉपी करें।'
+          )
+        );
         return;
       }
       onLoaded(clip);
     } catch {
-      onMsg('क्लिपबोर्ड की अनुमति नहीं मिली — नीचे बॉक्स में देर तक दबाकर पेस्ट करें।');
+      onMsg(
+        uiMsg(
+          'Clipboard permission denied — long-press inside the box below to paste.',
+          'ક્લિપબોર્ડની મંજૂરી નથી — નીચેના બોક્સમાં દબાવી રાખીને પેસ્ટ કરો.',
+          'क्लिपबोर्ड की अनुमति नहीं मिली — नीचे बॉक्स में देर तक दबाकर पेस्ट करें।'
+        )
+      );
     }
   };
 
@@ -261,11 +288,17 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
         onLoaded(reader.result, cleanName);
         onMsg('');
       } else {
-        onMsg('यह फ़ाइल खाली है।');
+        onMsg(uiMsg('This file is empty.', 'આ ફાઇલ ખાલી છે.', 'यह फ़ाइल खाली है।'));
       }
     };
     reader.onerror = () => {
-      onMsg('फ़ाइल पढ़ी नहीं जा सकी। केवल .txt टेक्स्ट फ़ाइल चुनें।');
+      onMsg(
+        uiMsg(
+          'Could not read file. Pick a .txt text file only.',
+          'ફાઇલ વાંચી શકાઈ નથી. માત્ર .txt ટેક્સ્ટ ફાઇલ પસંદ કરો.',
+          'फ़ाइल पढ़ी नहीं जा सकी। केवल .txt टेक्स्ट फ़ाइल चुनें।'
+        )
+      );
     };
     reader.readAsText(file);
   };
@@ -284,14 +317,26 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
     };
 
     if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
-      openManualPaste('सीधा पेस्ट उपलब्ध नहीं — नीचे बॉक्स में दबाकर Google Lens का टेक्स्ट पेस्ट करें।');
+      openManualPaste(
+        uiMsg(
+          'Direct paste unavailable — tap inside the box below to paste Google Lens text.',
+          'સીધું પેસ્ટ ઉપલબ્ધ નથી — નીચેના બોક્સમાં Google Lens નું ટેક્સ્ટ પેસ્ટ કરો.',
+          'सीधा पेस्ट उपलब्ध नहीं — नीचे बॉक्स में दबाकर Google Lens का टेक्स्ट पेस्ट करें।'
+        )
+      );
       return;
     }
 
     try {
       const clip = (await navigator.clipboard.readText()).trim();
       if (!clip) {
-        openManualPaste('क्लिपबोर्ड खाली है — पहले Google Lens से चैप्टर कॉपी करें, फिर यहाँ दबाएँ।');
+        openManualPaste(
+          uiMsg(
+            'Clipboard is empty — copy a chapter in Google Lens first, then tap here.',
+            'ક્લિપબોર્ડ ખાલી છે — પહેલા Google Lens માંથી પ્રકરણ કોપી કરો, પછી અહીં દબાવો.',
+            'क्लिपबोर्ड खाली है — पहले Google Lens से चैप्टर कॉपी करें, फिर यहाँ दबाएँ।'
+          )
+        );
         return;
       }
       const nextNum = activeBook.chapters.length + 1;
@@ -304,16 +349,28 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
       onAddChapters(activeBook.id, enriched);
       setBookBanner({
         ok: true,
-        text: `Google Lens से ${enriched.length} नया अध्याय इंडेक्स में जुड़ गया! नीचे क्लिक करके तुरंत पढ़ें।`,
+        text: uiMsg(
+          `Added ${enriched.length} new chapter(s) from Google Lens! Tap below to read.`,
+          `Google Lens માંથી ${enriched.length} નવું પ્રકરણ ઇન્ડેક્સમાં ઉમેરાયું! નીચે ટેપ કરીને વાંચો.`,
+          `Google Lens से ${enriched.length} नया अध्याय इंडेक्स में जुड़ गया! नीचे क्लिक करके तुरंत पढ़ें।`
+        ),
       });
     } catch {
-      openManualPaste('क्लिपबोर्ड की अनुमति नहीं मिली — नीचे बॉक्स में देर तक दबाकर पेस्ट करें।');
+      openManualPaste(
+        uiMsg(
+          'Clipboard permission denied — long-press inside the box below to paste.',
+          'ક્લિપબોર્ડની મંજૂરી નથી — નીચેના બોક્સમાં દબાવી રાખીને પેસ્ટ કરો.',
+          'क्लिपबोर्ड की अनुमति नहीं मिली — नीचे बॉक्स में देर तक दबाकर पेस्ट करें।'
+        )
+      );
     }
   };
 
   const handleCopyIndexText = async () => {
     if (!activeBook || activeBook.chapters.length === 0) return;
-    const lines: string[] = [`${activeBook.title}${activeBook.category ? ` (${activeBook.category})` : ''} — विषय-सूची`];
+    const catTxt = activeBook.category ? ` (${getDisplayCategory(t, activeBook.category)})` : '';
+    const idxTitle = uiMsg('Index', 'વિષય-સૂચિ', 'विषय-सूची');
+    const lines: string[] = [`${activeBook.title}${catTxt} — ${idxTitle}`];
     let lastSec = '';
     activeBook.chapters.forEach((ch, idx) => {
       const sec = ch.section?.trim() || '';
@@ -327,22 +384,44 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
     const out = lines.join('\n');
     try {
       await navigator.clipboard.writeText(out);
-      setBookBanner({ ok: true, text: 'पूरी विषय-सूची (इंडेक्स) कॉपी हो गई।' });
+      setBookBanner({
+        ok: true,
+        text: uiMsg(
+          'Full index copied to clipboard.',
+          'આખી વિષય-સૂચિ (ઇન્ડેક્સ) કોપી થઈ ગઈ.',
+          'पूरी विषय-सूची (इंडेक्स) कॉपी हो गई।'
+        ),
+      });
     } catch {
-      setBookBanner({ ok: false, text: 'कॉपी नहीं हो सका — ब्राउज़र ने अनुमति नहीं दी।' });
+      setBookBanner({
+        ok: false,
+        text: uiMsg(
+          'Could not copy — browser blocked clipboard access.',
+          'કોપી થઈ શક્યું નથી — બ્રાઉઝરે મંજૂરી આપી નથી.',
+          'कॉपी नहीं हो सका — ब्राउज़र ने अनुमति नहीं दी।'
+        ),
+      });
     }
   };
 
   const handlePreviewNewBook = () => {
     const trimmed = newBookRawText.trim();
     if (!trimmed) {
-      setFormNotice('कृपया नोटपैड बॉक्स में कम से कम एक अध्याय का टेक्स्ट पेस्ट करें।');
+      setFormNotice(
+        uiMsg(
+          'Please paste at least one chapter into the notepad box.',
+          'કૃપા કરીને નોટપેડ બોક્સમાં ઓછામાં ઓછું એક પ્રકરણ પેસ્ટ કરો.',
+          'कृपया नोटपैड बॉक्स में कम से कम एक अध्याय का टेक्स्ट पेस्ट करें।'
+        )
+      );
       return;
     }
-    const drafts = splitBookTextIntoChapters(trimmed, 'अध्याय 1').map((d, idx) => ({
-      ...d,
-      indexLabel: String(idx + 1),
-    }));
+    const drafts = splitBookTextIntoChapters(trimmed, uiMsg('Chapter 1', 'પ્રકરણ 1', 'अध्याय 1')).map(
+      (d, idx) => ({
+        ...d,
+        indexLabel: String(idx + 1),
+      })
+    );
     setNewBookPreview(drafts);
     setFormNotice('');
   };
@@ -351,16 +430,24 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
     e.preventDefault();
     const title = newBookTitle.trim();
     if (!title) {
-      setFormNotice('कृपया किताब / संग्रह का नाम लिखें।');
+      setFormNotice(
+        uiMsg(
+          'Please enter a book / collection name.',
+          'કૃપા કરીને પુસ્તક / સંગ્રહનું નામ લખો.',
+          'कृपया किताब / संग्रह का नाम लिखें।'
+        )
+      );
       return;
     }
     const drafts = newBookRawText.trim()
       ? (
           newBookPreview ||
-          splitBookTextIntoChapters(newBookRawText, 'अध्याय 1').map((d, idx) => ({
-            ...d,
-            indexLabel: String(idx + 1),
-          }))
+          splitBookTextIntoChapters(newBookRawText, uiMsg('Chapter 1', 'પ્રકરણ 1', 'अध्याय 1')).map(
+            (d, idx) => ({
+              ...d,
+              indexLabel: String(idx + 1),
+            })
+          )
         )
       : [];
     const created = onCreateBook(
@@ -380,7 +467,13 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
   const handlePreviewAddChapters = () => {
     const trimmed = addRawText.trim();
     if (!trimmed) {
-      setAddNotice('कृपया नोटपैड बॉक्स में अध्याय का टेक्स्ट पेस्ट करें।');
+      setAddNotice(
+        uiMsg(
+          'Please paste chapter text into the notepad box.',
+          'કૃપા કરીને નોટપેડ બોક્સમાં પ્રકરણનું ટેક્સ્ટ પેસ્ટ કરો.',
+          'कृपया नोटपैड बॉक्स में अध्याय का टेक्स्ट पेस्ट करें।'
+        )
+      );
       return;
     }
     const nextNum = (activeBook?.chapters.length || 0) + 1;
@@ -405,7 +498,13 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
     if (!activeBook) return;
     const trimmed = addRawText.trim();
     if (!trimmed) {
-      setAddNotice('कृपया नोटपैड बॉक्स में टेक्स्ट पेस्ट करें।');
+      setAddNotice(
+        uiMsg(
+          'Please paste text into the notepad box.',
+          'કૃપા કરીને નોટપેડ બોક્સમાં ટેક્સ્ટ પેસ્ટ કરો.',
+          'कृपया नोटपैड बॉक्स में टेक्स्ट पेस्ट करें।'
+        )
+      );
       return;
     }
     const nextNum = activeBook.chapters.length + 1;
@@ -426,7 +525,11 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
     resetAddChaptersForm();
     setBookBanner({
       ok: true,
-      text: `${drafts.length} नया अध्याय इंडेक्स में जुड़ गया — क्लिक करके तुरंत पढ़ें।`,
+      text: uiMsg(
+        `${drafts.length} new entry(ies) added — tap to read.`,
+        `${drafts.length} નવું પ્રકરણ ઇન્ડેક્સમાં ઉમેરાયું — વાંચવા ટેપ કરો.`,
+        `${drafts.length} नया अध्याय इंडेक्स में जुड़ गया — क्लिक करके तुरंत पढ़ें।`
+      ),
     });
   };
 
@@ -442,7 +545,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
   const handleSaveEditedChapter = (bookId: string, chapterId: string) => {
     if (!editText.trim()) return;
     onUpdateChapter(bookId, chapterId, {
-      title: editTitle.trim() || 'अध्याय',
+      title: editTitle.trim() || uiMsg('Chapter', 'પ્રકરણ', 'अध्याय'),
       indexLabel: editIndexLabel.trim(),
       section: editSection.trim(),
       rawText: editText.trim(),
@@ -472,14 +575,14 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   type="text"
                   value={editIndexLabel}
                   onChange={(e) => setEditIndexLabel(e.target.value)}
-                  placeholder="नं. (जैसे 1.1)"
+                  placeholder={uiMsg('No. (e.g. 1.1)', 'નં. (દા.ત. 1.1)', 'नं. (जैसे 1.1)')}
                   className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none"
                 />
                 <input
                   type="text"
                   value={editSection}
                   onChange={(e) => setEditSection(e.target.value)}
-                  placeholder="सेक्शन (चिकित्सा / स्टोरी)"
+                  placeholder={t.sectionPlaceholder}
                   className="col-span-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none"
                 />
               </div>
@@ -487,7 +590,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 type="text"
                 value={editTitle}
                 onChange={(e) => setEditTitle(e.target.value)}
-                placeholder="अध्याय का नाम"
+                placeholder={t.entryTitlePlaceholder}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-700 focus:outline-none"
               />
               <textarea
@@ -503,14 +606,14 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  सेव करें
+                  {t.save}
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingChapterId(null)}
                   className="inline-flex min-h-[34px] items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
                 >
-                  रद्द करें
+                  {t.cancel}
                 </button>
               </div>
             </div>
@@ -525,7 +628,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleChapterCompleted(activeBook.id, ch.id)}
-                aria-label={ch.completed ? 'अधूरा चिह्नित करें' : 'पूरा चिह्नित करें'}
+                aria-label={ch.completed ? uiMsg('Mark incomplete', 'અપૂરું ચિહ્નિત કરો', 'अधूरा चिह्नित करें') : t.markDone}
                 className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border transition-colors ${
                   ch.completed
                     ? 'border-emerald-600 bg-emerald-600 text-white'
@@ -548,9 +651,9 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   {ch.title}
                 </p>
                 <p className="text-[10px] text-slate-500 mt-0.5">
-                  {getSourceLanguage(ch.sourceLang).labelHi}
-                  {isLastRead ? ' · आख़िरी पढ़ा गया' : ''}
-                  {ch.completed ? ' · पूरा हुआ' : ''}
+                  {langDisplay(ch.sourceLang)}
+                  {isLastRead ? ` · ${t.lastReadWord}` : ''}
+                  {ch.completed ? ` · ${t.completedWord}` : ''}
                 </p>
               </button>
             </div>
@@ -563,12 +666,12 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                     onClick={() => onOpenBookChapter(activeBook.id, ch.id)}
                     className="min-h-[34px] rounded-lg bg-blue-700 px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
                   >
-                    पढ़ें
+                    {t.readBtn}
                   </button>
                   <button
                     type="button"
                     onClick={() => startEditingChapter(ch)}
-                    aria-label="एडिट करें"
+                    aria-label={t.editBtn}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
@@ -580,7 +683,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                     type="button"
                     disabled={originalIndex === 0}
                     onClick={() => onMoveChapter(activeBook.id, ch.id, 'up')}
-                    aria-label="ऊपर ले जाएँ"
+                    aria-label={uiMsg('Move up', 'ઉપર લઈ જાઓ', 'ऊपर ले जाएँ')}
                     className="inline-flex h-8 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30"
                   >
                     <ArrowUp className="h-3.5 w-3.5" />
@@ -589,7 +692,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                     type="button"
                     disabled={originalIndex === activeBook.chapters.length - 1}
                     onClick={() => onMoveChapter(activeBook.id, ch.id, 'down')}
-                    aria-label="नीचे ले जाएँ"
+                    aria-label={uiMsg('Move down', 'નીચે લઈ જાઓ', 'नीचे ले जाएँ')}
                     className="inline-flex h-8 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30"
                   >
                     <ArrowDown className="h-3.5 w-3.5" />
@@ -597,7 +700,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => startEditingChapter(ch)}
-                    aria-label="अध्याय एडिट करें"
+                    aria-label={t.editBtn}
                     className="inline-flex h-8 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
@@ -611,13 +714,13 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                       }}
                       className="inline-flex h-8 items-center rounded-lg bg-red-600 px-2 text-[10px] font-semibold text-white hover:bg-red-700 whitespace-nowrap"
                     >
-                      हटाएँ
+                      {t.deleteLabel}
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteChapterId(ch.id)}
-                      aria-label="अध्याय हटाएँ"
+                      aria-label={t.deleteLabel}
                       className="inline-flex h-8 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-700"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -648,7 +751,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   setBookBanner(null);
                   onSelectBookId(null);
                 }}
-                aria-label="सभी किताबों पर वापस जाएँ"
+                aria-label={t.backToAllBooks}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0 mt-0.5"
               >
                 <ArrowLeft className="h-4 w-4" />
@@ -659,11 +762,13 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 </h2>
                 <p className="text-[11px] text-slate-500 mt-0.5">
                   {activeBook.category ? (
-                    <span className="font-semibold text-blue-700">{activeBook.category} · </span>
+                    <span className="font-semibold text-blue-700">
+                      {getDisplayCategory(t, activeBook.category)} ·{' '}
+                    </span>
                   ) : null}
-                  {totalCount} इंडेक्स · {completedCount} पूरे ({progressPct}%)
+                  {t.indexCountLabel(totalCount, completedCount, progressPct)}
                   {activeBook.defaultSourceLang !== 'auto'
-                    ? ` · ${getSourceLanguage(activeBook.defaultSourceLang).labelHi}`
+                    ? ` · ${langDisplay(activeBook.defaultSourceLang)}`
                     : ''}
                 </p>
               </div>
@@ -676,7 +781,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 setEditBookTitle(activeBook.title);
                 setEditBookCategory(activeBook.category || '');
               }}
-              aria-label="किताब का नाम व विषय बदलें"
+              aria-label={t.editBookMetaLabel}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 shrink-0"
             >
               <Edit3 className="h-3.5 w-3.5" />
@@ -700,14 +805,14 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 type="text"
                 value={editBookTitle}
                 onChange={(e) => setEditBookTitle(e.target.value)}
-                placeholder="किताब / संग्रह का नाम"
+                placeholder={t.bookNamePlaceholder}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-700 focus:outline-none"
               />
               <input
                 type="text"
                 value={editBookCategory}
                 onChange={(e) => setEditBookCategory(e.target.value)}
-                placeholder="विषय / कैटेगरी (जैसे: चिकित्सा, स्टोरी / कहानी)"
+                placeholder={t.customCatPlaceholder}
                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none"
               />
               <div className="flex flex-wrap gap-1">
@@ -722,7 +827,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                         : 'border-slate-300 bg-white text-slate-700'
                     }`}
                   >
-                    {preset}
+                    {getDisplayCategory(t, preset)}
                   </button>
                 ))}
               </div>
@@ -731,14 +836,14 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   type="submit"
                   className="inline-flex min-h-[32px] items-center rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white"
                 >
-                  सेव करें
+                  {t.save}
                 </button>
                 <button
                   type="button"
                   onClick={() => setEditingBookMeta(false)}
                   className="inline-flex min-h-[32px] items-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
                 >
-                  बंद करें
+                  {t.installClose}
                 </button>
               </div>
             </form>
@@ -761,7 +866,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
             >
               <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Lens 1-टैप</span>
+              <span className="truncate">{t.lensOneTap}</span>
             </button>
             <button
               type="button"
@@ -774,7 +879,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               className="inline-flex min-h-[36px] min-w-0 items-center justify-center gap-1 rounded-xl bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">इंडेक्स जोड़ें</span>
+              <span className="truncate">{t.addIndexBtn}</span>
             </button>
           </div>
 
@@ -790,7 +895,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setBookBanner(null)}
-                aria-label="बंद करें"
+                aria-label={t.installClose}
                 className="shrink-0 text-slate-500 hover:text-slate-900"
               >
                 <X className="h-3.5 w-3.5" />
@@ -805,7 +910,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100"
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">यहीं से आगे पढ़ें: {lastChapter.title}</span>
+              <span className="truncate">{t.continueReading}: {lastChapter.title}</span>
             </button>
           )}
         </section>
@@ -818,12 +923,12 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-bold text-slate-900">
-                नया इंडेक्स / चैप्टर जोड़ें (1 या कई एक साथ)
+                {t.addIndexTitle}
               </h3>
               <button
                 type="button"
                 onClick={resetAddChaptersForm}
-                aria-label="बंद करें"
+                aria-label={t.installClose}
                 className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
               >
                 <X className="h-4 w-4" />
@@ -835,14 +940,14 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 type="text"
                 value={addIndexLabel}
                 onChange={(e) => setAddIndexLabel(e.target.value)}
-                placeholder={`इंडेक्स नं. (${activeBook.chapters.length + 1})`}
+                placeholder={`${t.idxNumPlaceholder} (${activeBook.chapters.length + 1})`}
                 className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
               />
               <input
                 type="text"
                 value={addSection}
                 onChange={(e) => setAddSection(e.target.value)}
-                placeholder="सेक्शन (जैसे: चिकित्सा, स्टोरी, भाग 1)"
+                placeholder={t.sectionPlaceholder}
                 className="col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
               />
             </div>
@@ -870,12 +975,12 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               type="text"
               value={addChapterTitle}
               onChange={(e) => setAddChapterTitle(e.target.value)}
-              placeholder="शीर्षक / कहानी या विषय का नाम (वैकल्पिक)"
+              placeholder={t.entryTitlePlaceholder}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
             />
 
             <p className="text-[11px] leading-relaxed text-slate-500">
-              Google Lens से कॉपी किया टेक्स्ट पेस्ट करें। कई चैप्टर एक साथ डालने हों तो <strong>Chapter 1</strong>, <strong>अध्याय 1</strong> या बीच में <strong>---</strong> लिखें — ऐप अपने-आप अलग इंडेक्स बना देगा।
+              {t.entryPasteHint}
             </p>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -893,7 +998,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
               >
                 <ClipboardPaste className="h-3.5 w-3.5" />
-                क्लिपबोर्ड से पेस्ट
+                {t.clipPasteBtn}
               </button>
               <button
                 type="button"
@@ -901,7 +1006,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
               >
                 <FileText className="h-3.5 w-3.5" />
-                .txt फ़ाइल चुनें
+                {t.pickTxtFile}
               </button>
               <input
                 ref={addChaptersFileRef}
@@ -932,7 +1037,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 setAddRawText(e.target.value);
                 if (addPreview) setAddPreview(null);
               }}
-              placeholder="Google Lens या कहीं से कॉपी किया टेक्स्ट यहाँ पेस्ट करें..."
+              placeholder={t.entryTextareaPlaceholder}
               className="w-full rounded-xl border border-slate-300 p-3 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
             />
 
@@ -945,7 +1050,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
             {addPreview && (
               <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
                 <p className="text-[11px] font-bold text-emerald-950">
-                  इंडेक्स प्रीव्यू — {addPreview.length} अध्याय (नाम व नं. बदल सकते हैं):
+                  {t.indexPreviewBtn} — {addPreview.length}:
                 </p>
                 <div className="max-h-[190px] overflow-y-auto space-y-1.5 pr-1">
                   {addPreview.map((d, i) => (
@@ -991,7 +1096,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   onClick={handlePreviewAddChapters}
                   className="inline-flex min-h-[38px] items-center justify-center rounded-xl border border-blue-300 bg-blue-50 px-3 text-xs font-semibold text-blue-900 hover:bg-blue-100"
                 >
-                  इंडेक्स प्रीव्यू
+                  {t.indexPreviewBtn}
                 </button>
               )}
               <button
@@ -999,7 +1104,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 disabled={!addRawText.trim()}
                 className="inline-flex min-h-[38px] flex-1 items-center justify-center rounded-xl bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-45"
               >
-                {addPreview ? `${addPreview.length} इंडेक्स सेव करें` : 'इंडेक्स में सेव करें'}
+                {addPreview ? t.saveIndexCount(addPreview.length) : t.saveIndexBtn}
               </button>
             </div>
           </form>
@@ -1018,7 +1123,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   }`}
                 >
                   <ListOrdered className="h-3.5 w-3.5" />
-                  इंडेक्स सूची
+                  {t.indexListTab}
                 </button>
                 <button
                   type="button"
@@ -1028,7 +1133,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   }`}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
-                  क्रम / हटाएँ
+                  {t.manageOrderTab}
                 </button>
               </div>
               <button
@@ -1037,7 +1142,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
                 <ClipboardCopy className="h-3.5 w-3.5" />
-                इंडेक्स कॉपी
+                {t.copyIndexBtn}
               </button>
             </div>
 
@@ -1048,14 +1153,14 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="इंडेक्स में खोजें (नाम, नंबर या सेक्शन)..."
+                  placeholder={t.searchIndexPlaceholder}
                   className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    aria-label="खोज साफ़ करें"
+                    aria-label={uiMsg('Clear search', 'શોધ સાફ કરો', 'खोज साफ़ करें')}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -1075,7 +1180,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                       : 'border-slate-200 bg-white text-slate-700'
                   }`}
                 >
-                  सभी ({activeBook.chapters.length})
+                  {t.allFilter} ({activeBook.chapters.length})
                 </button>
                 {existingSections.map((sec) => (
                   <button
@@ -1102,9 +1207,9 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
           {activeBook.chapters.length === 0 ? (
             <div className="py-10 text-center space-y-2.5">
               <BookMarked className="mx-auto h-9 w-9 text-slate-300" />
-              <p className="text-sm font-medium text-slate-700">इस इंडेक्स में अभी कोई अध्याय नहीं है</p>
+              <p className="text-sm font-medium text-slate-700">{t.emptyBookTitle}</p>
               <p className="text-[11px] text-slate-500 max-w-xs mx-auto">
-                Google Lens से चैप्टर कॉपी करके ऊपर <strong>&quot;Lens से 1-टैप जोड़ें&quot;</strong> दबाएँ या <strong>&quot;इंडेक्स / चैप्टर जोड़ें&quot;</strong> से सेक्शन सहित जोड़ें।
+                {t.emptyBookSub}
               </p>
               <button
                 type="button"
@@ -1112,12 +1217,12 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
               >
                 <Plus className="h-3.5 w-3.5" />
-                पहला अध्याय पेस्ट करें
+                {t.pasteFirstChapter}
               </button>
             </div>
           ) : filteredChapters.length === 0 ? (
             <p className="py-8 text-center text-xs text-slate-500">
-              इस खोज या सेक्शन में कोई अध्याय नहीं मिला।
+              {t.noSearchMatch}
             </p>
           ) : bookViewMode === 'index' ? (
             <div className="space-y-3">
@@ -1160,10 +1265,10 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
       <section className="shrink-0 rounded-2xl border border-slate-200 bg-white px-3 py-2 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h2 className="font-display text-sm font-bold text-slate-900 truncate">
-            मेरी किताबें व इंडेक्स
+            {t.booksHeading}
           </h2>
           <p className="text-[10px] text-slate-500 truncate">
-            चिकित्सा, स्टोरी या पढ़ाई अलग-अलग रखें
+            {t.booksSub}
           </p>
         </div>
         <button
@@ -1176,7 +1281,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
           className="inline-flex min-h-[32px] items-center gap-1 rounded-xl bg-blue-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
         >
           <Plus className="h-3.5 w-3.5" />
-          नई किताब
+          {t.newBookBtn}
         </button>
       </section>
 
@@ -1186,11 +1291,11 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-blue-200 bg-white p-2.5 space-y-2"
         >
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-bold text-slate-900">नई किताब / इंडेक्स संग्रह बनाएँ</h3>
+            <h3 className="text-xs font-bold text-slate-900">{t.newBookFormTitle}</h3>
             <button
               type="button"
               onClick={resetNewBookForm}
-              aria-label="बंद करें"
+              aria-label={t.installClose}
               className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
             >
               <X className="h-4 w-4" />
@@ -1201,13 +1306,13 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
             type="text"
             value={newBookTitle}
             onChange={(e) => setNewBookTitle(e.target.value)}
-            placeholder="नाम (जैसे: आयुर्वेद चिकित्सा, पंचतंत्र स्टोरी, Class 8 English)"
+            placeholder={t.bookNamePlaceholder}
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
           />
 
           <div className="space-y-1.5">
             <label className="text-[11px] font-semibold text-slate-600 block">
-              कैटेगरी / विषय चुनें (या अपनी लिखें):
+              {t.catLabel}
             </label>
             <div className="flex flex-wrap gap-1.5">
               {BOOK_CATEGORY_PRESETS.map((preset) => (
@@ -1221,7 +1326,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                       : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  {preset}
+                  {getDisplayCategory(t, preset)}
                 </button>
               ))}
             </div>
@@ -1229,29 +1334,29 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               type="text"
               value={newBookCategory}
               onChange={(e) => setNewBookCategory(e.target.value)}
-              placeholder="कस्टम कैटेगरी (जैसे: घरेलू नुस्खे, कहानी, नोट्स)"
+              placeholder={t.customCatPlaceholder}
               className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
             />
           </div>
 
           <label className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
-            <span className="shrink-0">किताब की भाषा:</span>
+            <span className="shrink-0">{t.bookLangLabel}</span>
             <select
               value={newBookLang}
               onChange={(e) => setNewBookLang(e.target.value as SourceLangSelection)}
               className="h-8 flex-1 max-w-[210px] rounded-lg border border-slate-300 bg-slate-50 px-2 text-xs font-semibold text-slate-800 focus:border-blue-700 focus:bg-white focus:outline-none"
             >
-              <option value="auto">ऑटो पहचान (Auto)</option>
+              <option value="auto">{t.autoDetectOpt}</option>
               {SOURCE_LANGUAGES.map((l) => (
                 <option key={l.code} value={l.code}>
-                  {l.labelHi} ({l.nativeName})
+                  {uiLang === 'en' ? l.nativeName : `${l.labelHi} (${l.nativeName})`}
                 </option>
               ))}
             </select>
           </label>
 
           <p className="text-[11px] leading-relaxed text-slate-500">
-            नीचे Google Lens से कॉपी किया टेक्स्ट पेस्ट कर सकते हैं। <strong>Chapter 1</strong>, <strong>अध्याय 1</strong>, या <strong>---</strong> से इंडेक्स अपने-आप अलग हो जाएगा। (चाहें तो खाली छोड़कर अंदर 1-टैप से एक-एक चैप्टर जोड़ें।)
+            {t.booksPasteHint}
           </p>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1269,7 +1374,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
             >
               <ClipboardPaste className="h-3.5 w-3.5" />
-              पेस्ट करें
+              {t.pasteBtn}
             </button>
             <button
               type="button"
@@ -1277,7 +1382,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50"
             >
               <FileText className="h-3.5 w-3.5" />
-              .txt फ़ाइल चुनें
+              {t.pickTxtFile}
             </button>
             <input
               ref={txtFileInputRef}
@@ -1307,7 +1412,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               setNewBookRawText(e.target.value);
               if (newBookPreview) setNewBookPreview(null);
             }}
-            placeholder="पूरी किताब या पहला अध्याय यहाँ पेस्ट करें (वैकल्पिक)..."
+            placeholder={t.newBookTextPlaceholder}
             className="w-full rounded-xl border border-slate-300 p-3 text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
           />
 
@@ -1320,7 +1425,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
           {newBookPreview && (
             <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
               <p className="text-[11px] font-bold text-emerald-950">
-                इंडेक्स प्रीव्यू — {newBookPreview.length} अध्याय मिले:
+                {t.indexPreviewBtn} — {newBookPreview.length}:
               </p>
               <div className="max-h-[180px] overflow-y-auto space-y-1.5 pr-1">
                 {newBookPreview.map((d, i) => (
@@ -1355,7 +1460,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 onClick={handlePreviewNewBook}
                 className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-blue-300 bg-blue-50 px-3 text-xs font-semibold text-blue-900 hover:bg-blue-100"
               >
-                इंडेक्स प्रीव्यू
+                {t.indexPreviewBtn}
               </button>
             )}
             <button
@@ -1363,14 +1468,14 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               className="inline-flex min-h-[40px] flex-1 items-center justify-center rounded-xl bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800"
             >
               {newBookPreview
-                ? `किताब व ${newBookPreview.length} इंडेक्स सेव करें`
-                : 'किताब सेव करें'}
+                ? t.saveBookWithCount(newBookPreview.length)
+                : t.saveBookBtn}
             </button>
           </div>
         </form>
       )}
 
-      {/* Category Filter Strip (separates चिकित्सा, स्टोरी, पढ़ाई, etc.) */}
+      {/* Category Filter Strip */}
       {!showNewBookForm && availableCategories.length > 1 && (
         <div className="shrink-0 flex flex-wrap gap-1">
           <button
@@ -1382,7 +1487,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                 : 'border-slate-200 bg-white text-slate-700'
             }`}
           >
-            सभी ({books.length})
+            {t.allFilter} ({books.length})
           </button>
           {availableCategories.map((cat) => {
             const count = books.filter(
@@ -1399,7 +1504,10 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                     : 'border-slate-200 bg-white text-slate-700'
                 }`}
               >
-                {cat} ({count})
+                {cat === UNCATEGORIZED_LABEL
+                  ? uiMsg('General', 'સામાન્ય', UNCATEGORIZED_LABEL)
+                  : getDisplayCategory(t, cat)}{' '}
+                ({count})
               </button>
             );
           })}
@@ -1410,17 +1518,17 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
       {!showNewBookForm && (
       <section className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-slate-200 bg-white p-2.5">
         {!booksLoaded ? (
-          <p className="py-10 text-center text-xs text-slate-500">किताबें लोड हो रही हैं...</p>
+          <p className="py-10 text-center text-xs text-slate-500">
+            {uiMsg('Loading books...', 'પુસ્તકો લોડ થઈ રહ્યા છે...', 'किताबें लोड हो रही हैं...')}
+          </p>
         ) : filteredBooks.length === 0 ? (
           <div className="py-10 text-center space-y-2">
             <BookMarked className="mx-auto h-9 w-9 text-slate-300" />
             <p className="text-sm font-medium text-slate-700">
-              {books.length === 0
-                ? 'अभी कोई किताब या इंडेक्स नहीं बनाया गया है'
-                : 'इस कैटेगरी में कोई किताब नहीं है'}
+              {books.length === 0 ? t.noBooksYet : t.noBooksInCat}
             </p>
             <p className="text-xs text-slate-500 max-w-xs mx-auto leading-relaxed">
-              ऊपर <strong>&quot;+ नई किताब&quot;</strong> दबाकर चिकित्सा, स्टोरी या पढ़ाई की अलग-अलग किताब बनाएँ और Google Lens से कॉपी किया टेक्स्ट पेस्ट करें।
+              {t.noBooksGuide}
             </p>
           </div>
         ) : (
@@ -1443,11 +1551,13 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                       <p className="text-sm font-bold text-slate-900 break-words">{book.title}</p>
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         {book.category ? (
-                          <span className="font-semibold text-blue-700">{book.category} · </span>
+                          <span className="font-semibold text-blue-700">
+                            {getDisplayCategory(t, book.category)} ·{' '}
+                          </span>
                         ) : null}
-                        {total} इंडेक्स · {done}/{total} पूरे ({pct}%)
+                        {t.indexCountLabel(total, done, pct)}
                         {book.defaultSourceLang !== 'auto'
-                          ? ` · ${getSourceLanguage(book.defaultSourceLang).labelHi}`
+                          ? ` · ${langDisplay(book.defaultSourceLang)}`
                           : ''}
                       </p>
                     </button>
@@ -1458,7 +1568,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                         onClick={() => onSelectBookId(book.id)}
                         className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
                       >
-                        इंडेक्स खोलें
+                        {t.openIndex}
                       </button>
                       {isConfirmDelete ? (
                         <div className="flex items-center gap-1">
@@ -1470,21 +1580,21 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                             }}
                             className="min-h-[34px] rounded-lg bg-red-600 px-2.5 text-[11px] font-semibold text-white hover:bg-red-700"
                           >
-                            हाँ
+                            {t.yes}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteBookId(null)}
                             className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-2 text-[11px] font-semibold text-slate-700"
                           >
-                            नहीं
+                            {t.no}
                           </button>
                         </div>
                       ) : (
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteBookId(book.id)}
-                          aria-label="किताब हटाएँ"
+                          aria-label={t.deleteLabel}
                           className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-700"
                         >
                           <Trash2 className="h-4 w-4" />
@@ -1509,7 +1619,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                       className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg bg-blue-50 border border-blue-200 px-2.5 py-1 text-[11px] font-semibold text-blue-900 hover:bg-blue-100"
                     >
                       <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">सीधे पढ़ें: {lastCh.title}</span>
+                      <span className="truncate">{t.readDirectly}: {lastCh.title}</span>
                     </button>
                   )}
                 </div>

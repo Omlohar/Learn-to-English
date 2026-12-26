@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, RefreshCw, Upload, X } from 'lucide-react';
+import { useUiLang } from '../engine/uiLang';
 
 interface CameraCaptureModalProps {
   isOpen: boolean;
@@ -12,6 +13,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   onClose,
   onCapture,
 }) => {
+  const { t } = useUiLang();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileFallbackRef = useRef<HTMLInputElement | null>(null);
@@ -26,7 +28,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
     const startCamera = async () => {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setErrorMsg('इस ब्राउज़र में लाइव कैमरा उपलब्ध नहीं है। नीचे दिए बटन से फ़ोटो चुनें।');
+        setErrorMsg(t.camNoBrowser);
         return;
       }
 
@@ -66,7 +68,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
         }
       } catch {
         if (!cancelled) {
-          setErrorMsg('कैमरा अनुमति नहीं मिली या कैमरा उपलब्ध नहीं है। आप नीचे से फ़ोटो चुन सकते हैं।');
+          setErrorMsg(t.camNoPerm);
         }
       }
     };
@@ -117,12 +119,12 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <h2 className="text-base font-semibold tracking-tight">
-            किताब के पन्ने की फ़ोटो खींचें
+            {t.camTitle}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="कैमरा बंद करें"
+            aria-label={t.camClose}
             className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-300 hover:bg-slate-800 hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -140,7 +142,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
                 className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
               >
                 <Upload className="h-4 w-4" />
-                फ़ोन कैमरा / गैलरी से फ़ोटो चुनें
+                {t.camChooseGallery}
               </button>
             </div>
           ) : (
@@ -154,7 +156,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               {/* Guide frame for page alignment */}
               <div className="pointer-events-none absolute inset-4 rounded-xl border-2 border-dashed border-white/45" />
               <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-lg bg-slate-950/80 px-3 py-1 text-xs text-slate-100 whitespace-nowrap">
-                पन्ने को सीधा और रोशनी में रखें · छाया से बचें
+                {t.camHint}
               </p>
             </>
           )}
@@ -169,7 +171,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
             className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 whitespace-nowrap"
           >
             <RefreshCw className="h-4 w-4" />
-            कैमरा बदलें
+            {t.camSwitch}
           </button>
 
           <div className="flex items-center gap-2">
@@ -179,7 +181,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-600 whitespace-nowrap"
             >
               <Upload className="h-4 w-4" />
-              HD फ़ोन कैमरा
+              {t.camHdPhone}
             </button>
             {!errorMsg && (
               <button
@@ -188,7 +190,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-blue-500 whitespace-nowrap"
               >
                 <Camera className="h-4 w-4" />
-                यहीं क्लिक करें
+                {t.camClickHere}
               </button>
             )}
           </div>

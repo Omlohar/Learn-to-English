@@ -31,6 +31,7 @@ import {
   runSmartMultilingualOCR,
 } from '../engine/ocr';
 import { detectLanguageFromText, detectLanguageOnline } from '../engine/sourceDetect';
+import { useUiLang } from '../engine/uiLang';
 
 interface PhotoScannerWorkspaceProps {
   onOpenCamera: () => void;
@@ -102,6 +103,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   preferOnline = false,
   onOpenBooks,
 }) => {
+  const { uiLang, t } = useUiLang();
   const langInfo = getTargetLanguage(targetLang);
   const srcSelectionLabel =
     sourceSelection === 'auto' ? 'ऑटो पहचान' : getSourceLanguage(sourceSelection).labelHi;
@@ -600,7 +602,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             className="flex min-h-[52px] sm:min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl bg-blue-700 px-1 py-1.5 text-[10px] sm:text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
           >
             <Camera className="h-[18px] w-[18px] shrink-0" />
-            कैमरा
+            {t.tileCamera}
           </button>
           <button
             type="button"
@@ -608,16 +610,16 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             className="flex min-h-[52px] sm:min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl border border-slate-300 bg-white px-1 py-1.5 text-[10px] sm:text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
           >
             <Upload className="h-[18px] w-[18px] shrink-0 text-slate-700" />
-            गैलरी
+            {t.tileGallery}
           </button>
           <button
             type="button"
             onClick={() => void handleSharePhotoToLens()}
-            title="चुनी हुई फ़ोटो को शेयर शीट के ज़रिए असली Google Lens ऐप में भेजें"
+            title={t.ocrPickHint}
             className="flex min-h-[52px] sm:min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-1 py-1.5 text-[10px] sm:text-xs font-semibold text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
           >
             <Share2 className="h-[18px] w-[18px] shrink-0 text-indigo-700" />
-            Lens
+            {t.tileLens}
           </button>
           <button
             type="button"
@@ -626,7 +628,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             className="flex min-h-[52px] sm:min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-1 py-1.5 text-[10px] sm:text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
           >
             <ClipboardPaste className="h-[18px] w-[18px] shrink-0 text-emerald-700" />
-            पेस्ट
+            {t.tilePaste}
           </button>
         </div>
 
@@ -638,7 +640,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               className="inline-flex min-h-[34px] flex-1 min-w-0 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] sm:text-xs font-bold text-blue-900 hover:bg-blue-100"
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-              <span className="truncate">मेरी किताबें व इंडेक्स</span>
+              <span className="truncate">{t.myBooksBtn}</span>
             </button>
           )}
           <label className="inline-flex h-[34px] shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 text-[10px] font-semibold text-slate-700 select-none whitespace-nowrap">
@@ -648,7 +650,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               onChange={(e) => setAutoScanOnPhoto(e.target.checked)}
               className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
             />
-            ऑटो स्कैन
+            {t.autoScan}
           </label>
         </div>
 
@@ -676,7 +678,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             subTab === 'photo' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
-          फ़ोटो
+          {t.subTabPhoto}
         </button>
         <button
           type="button"
@@ -685,7 +687,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             subTab === 'samples' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
-          सैंपल
+          {t.subTabSamples}
         </button>
         <button
           type="button"
@@ -694,7 +696,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             subTab === 'paste' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
-          लिखें
+          {t.subTabWrite}
         </button>
       </div>
 
@@ -705,7 +707,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             <div className="flex flex-1 min-h-0 flex-col gap-2 overflow-y-auto overflow-x-hidden">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-700">
-                  फ़ोटो प्रीव्यू {hasCrop ? '(क्रॉप सक्रिय)' : ''}
+                  {t.photoPreview} {hasCrop ? t.cropActive : ''}
                 </span>
                 {!isProcessing && (
                   <button
@@ -718,7 +720,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                     }}
                     className="text-xs font-medium text-slate-500 hover:text-slate-900"
                   >
-                    हटाएँ
+                    {t.remove}
                   </button>
                 )}
               </div>
@@ -797,14 +799,14 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               </div>
               {cropOpen && !isProcessing && (
                 <p className="text-[10px] font-medium text-emerald-800 text-center">
-                  फ़ोटो पर उंगली या माउस से बॉक्स खींचकर क्रॉप करें, या नीचे स्लाइडर से ठीक करें।
+                  {t.cropHint}
                 </p>
               )}
 
               {/* Preprocessing Mode Selector */}
               <div className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">
-                  स्कैन फ़िल्टर (किताब व वेबसाइट स्क्रीनशॉट दोनों के लिए):
+                  {t.filterLabel}
                 </span>
                 <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-100 p-1">
                   <button
@@ -817,7 +819,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         : 'text-slate-600'
                     }`}
                   >
-                    स्मार्ट ऑटो
+                    {t.filterAuto}
                   </button>
                   <button
                     type="button"
@@ -829,7 +831,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         : 'text-slate-600'
                     }`}
                   >
-                    साफ़ ग्रे
+                    {t.filterGray}
                   </button>
                   <button
                     type="button"
@@ -841,7 +843,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         : 'text-slate-600'
                     }`}
                   >
-                    शैडो हटाएँ
+                    {t.filterShadow}
                   </button>
                   <button
                     type="button"
@@ -853,7 +855,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         : 'text-slate-600'
                     }`}
                   >
-                    डार्क फ़ोटो
+                    {t.filterDark}
                   </button>
                 </div>
               </div>
@@ -1070,7 +1072,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-50"
                 >
                   <RotateCw className="h-3.5 w-3.5" />
-                  घुमाएँ
+                  {t.rotate}
                 </button>
                 <button
                   type="button"
@@ -1083,7 +1085,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                   }`}
                 >
                   <Crop className="h-3.5 w-3.5" />
-                  क्रॉप
+                  {t.crop}
                 </button>
                 <button
                   type="button"
@@ -1094,12 +1096,12 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                   className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
                 >
                   <ScanText className="h-4 w-4" />
-                  {isProcessing ? 'स्कैन जारी...' : 'पूरा स्कैन करें'}
+                  {isProcessing ? t.scanning : t.fullScan}
                 </button>
               </div>
               {!isProcessing && (
                 <p className="text-[10px] leading-snug text-slate-500 text-center">
-                  हाथ से लिखे या बहुत कठिन पेज के लिए ऊपर <strong>&quot;Lens में भेजें&quot;</strong> दबाएँ (या फ़ोटो पर देर तक दबाकर Chrome में Lens चुनें)।
+                  {t.ocrPickHint}
                 </p>
               )}
             </div>
@@ -1107,13 +1109,13 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             <div className="flex flex-1 min-h-0 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/80 p-3 text-center">
               <ImageIcon className="h-8 w-8 text-slate-400" />
               <p className="mt-1.5 text-sm font-semibold text-slate-800">
-                अभी कोई फ़ोटो नहीं चुनी गई है
+                {t.noPhotoTitle}
               </p>
               <p className="mt-0.5 text-[11px] leading-snug text-slate-500 max-w-xs">
-                ऊपर <strong>कैमरा / गैलरी</strong> दबाएँ या <strong>मेरी किताबें</strong> में टेक्स्ट पेस्ट करें।
+                {t.noPhotoSub}
               </p>
               <p className="mt-1 text-[10px] text-emerald-700 font-semibold">
-                {langInfo.labelHi} अर्थ · {srcSelectionLabel}
+                {uiLang === 'en' ? langInfo.nativeName : langInfo.labelHi} · {srcSelectionLabel}
               </p>
               <button
                 type="button"
@@ -1121,7 +1123,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                 className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
               >
                 <BookOpen className="h-3.5 w-3.5 text-blue-700" />
-                सैंपल फ़ोटो टेस्ट करें
+                {t.testSamplePhoto}
               </button>
             </div>
           )}
@@ -1138,7 +1140,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             >
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-slate-900">
-                  {sample.titleHi}
+                  {uiLang === 'en' ? sample.title : sample.titleHi}
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                   {sample.title} · {sample.level}
@@ -1146,10 +1148,10 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => onChapterReady(sample.titleHi, sample.text, 'sample', 'en')}
+                onClick={() => onChapterReady(uiLang === 'en' ? sample.title : sample.titleHi, sample.text, 'sample', 'en')}
                 className="inline-flex min-h-[34px] items-center rounded-lg bg-blue-700 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-800 shrink-0"
               >
-                पढ़ें
+                {t.readBtn}
               </button>
             </div>
           ))}
@@ -1169,7 +1171,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               className="inline-flex min-h-[32px] flex-1 min-w-0 items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
             >
               <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">क्लिपबोर्ड पेस्ट</span>
+              <span className="truncate">{t.clipPaste}</span>
             </button>
             <button
               type="button"
@@ -1177,7 +1179,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
             >
               <Share2 className="h-3 w-3 shrink-0" />
-              Lens
+              {t.tileLens}
             </button>
           </div>
 
@@ -1191,7 +1193,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             type="text"
             value={manualTitle}
             onChange={(e) => setManualTitle(e.target.value)}
-            placeholder="पाठ का नाम (वैकल्पिक)"
+            placeholder={t.lessonTitleOpt}
             className="shrink-0 w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
           />
 
@@ -1202,7 +1204,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               setManualText(e.target.value);
               if (pasteHint) setPasteHint('');
             }}
-            placeholder="Google Lens या कहीं से कॉपी किया टेक्स्ट यहाँ पेस्ट करें..."
+            placeholder={t.pastePlaceholder}
             className="flex-1 min-h-[70px] w-full resize-none rounded-xl border border-slate-300 p-2.5 text-xs sm:text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
           />
 
@@ -1211,7 +1213,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             disabled={!manualText.trim() || isDetectingText}
             className="shrink-0 inline-flex min-h-[40px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-1.5 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
           >
-            {isDetectingText ? 'भाषा पहचान रहे हैं...' : 'पूरा पैराग्राफ पढ़ें'}
+            {isDetectingText ? t.detectingLang : t.readParagraph}
           </button>
         </form>
       )}

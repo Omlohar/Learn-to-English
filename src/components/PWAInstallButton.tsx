@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { Download, Smartphone, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { useUiLang } from '../engine/uiLang';
 
 export const PWAInstallButton: React.FC = () => {
+  const { t } = useUiLang();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
@@ -26,7 +28,7 @@ export const PWAInstallButton: React.FC = () => {
         className="inline-flex min-h-[34px] sm:min-h-[38px] items-center gap-1 rounded-xl border border-emerald-700 bg-emerald-50 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
       >
         <Download className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
-        इंस्टॉल
+        <span className="hidden sm:inline">{t.install}</span>
       </button>
 
       {showGuide && (
@@ -36,13 +38,13 @@ export const PWAInstallButton: React.FC = () => {
               <div className="flex items-center gap-2">
                 <Smartphone className="h-5 w-5 text-emerald-700 shrink-0" />
                 <h3 className="font-display text-base font-bold text-slate-900">
-                  ऑफ़लाइन ऐप इंस्टॉल करें
+                  {t.installTitle}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowGuide(false)}
-                aria-label="बंद करें"
+                aria-label={t.installClose}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
               >
                 <X className="h-4 w-4" />
@@ -76,7 +78,7 @@ export const PWAInstallButton: React.FC = () => {
               onClick={() => setShowGuide(false)}
               className="mt-4 w-full min-h-[42px] rounded-xl bg-slate-900 py-2 text-xs font-semibold text-white hover:bg-slate-800"
             >
-              ठीक है
+              {t.installOk}
             </button>
           </div>
         </div>

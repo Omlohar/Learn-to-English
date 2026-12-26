@@ -17,12 +17,14 @@ import {
   WORLD_LANGUAGES,
 } from './engine/languages';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { UI_LANG_OPTIONS, UiLang, useUiLang } from './engine/uiLang';
 
 type ActiveTab = 'scan' | 'read' | 'library';
 type ConnectionMode = 'auto' | 'online' | 'offline';
 type AppTheme = 'light' | 'dark';
 
 export default function App() {
+  const { uiLang, setUiLang, t } = useUiLang();
   const [activeTab, setActiveTab] = useState<ActiveTab>('scan');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
@@ -241,12 +243,34 @@ export default function App() {
               PadhoGuide
             </button>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              <div className="relative inline-flex shrink-0 items-center">
+                <span className="inline-flex h-[32px] sm:h-[36px] items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 px-2 sm:px-2.5 text-[11px] sm:text-xs font-bold text-slate-800 whitespace-nowrap pointer-events-none">
+                  <Globe className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+                  <span>{UI_LANG_OPTIONS.find((o) => o.code === uiLang)?.short || 'EN'}</span>
+                  <span className="hidden sm:inline font-semibold text-slate-600">
+                    · {UI_LANG_OPTIONS.find((o) => o.code === uiLang)?.label || 'English'}
+                  </span>
+                </span>
+                <select
+                  aria-label="App language"
+                  title="App language"
+                  value={uiLang}
+                  onChange={(e) => setUiLang(e.target.value as UiLang)}
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                >
+                  {UI_LANG_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.short} · {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <button
                 type="button"
-                onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-                aria-label={theme === 'dark' ? 'लाइट मोड चालू करें' : 'डार्क मोड चालू करें'}
-                title={theme === 'dark' ? 'लाइट मोड' : 'डार्क मोड'}
+                onClick={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
+                aria-label={theme === 'dark' ? t.lightMode : t.darkMode}
+                title={theme === 'dark' ? t.lightMode : t.darkMode}
                 className="inline-flex h-[32px] w-[32px] sm:h-[36px] sm:w-[36px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 shrink-0"
               >
                 {theme === 'dark' ? (
@@ -259,10 +283,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setCameraOpen(true)}
-                className="inline-flex min-h-[32px] sm:min-h-[36px] items-center gap-1 rounded-lg bg-blue-700 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[32px] sm:min-h-[36px] items-center gap-1 rounded-lg bg-blue-700 px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
                 <Camera className="h-3.5 w-3.5 shrink-0" />
-                फ़ोटो
+                {t.photoBtn}
               </button>
             </div>
           </div>
@@ -307,12 +331,12 @@ export default function App() {
                   <WifiOff className="h-3 w-3 shrink-0" />
                 )}
                 {connectionMode === 'offline'
-                  ? 'ऑफ़'
+                  ? t.modeShortOff
                   : connectionMode === 'online'
-                    ? 'ऑन'
+                    ? t.modeShortOn
                     : isOnline
-                      ? 'ऑटो'
-                      : 'ऑफ़'}
+                      ? t.modeShortAuto
+                      : t.modeShortOff}
               </button>
 
               {/* Desktop Mode Label */}
@@ -324,18 +348,18 @@ export default function App() {
                 )}
                 <span className="truncate text-xs font-semibold text-slate-800">
                   {connectionMode === 'offline'
-                    ? 'ऑफ़लाइन मोड'
+                    ? t.modeStatusOffline
                     : isOnline
-                      ? 'ऑनलाइन सक्रिय'
-                      : 'नेट बंद — ऑफ़लाइन चालू'}
+                      ? t.modeStatusOnline
+                      : t.modeStatusNoNet}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-1 flex-1 min-w-0 sm:flex sm:flex-none sm:items-center sm:ml-auto sm:gap-2">
                 <label className="flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-slate-600 min-w-0">
-                  <span className="hidden sm:inline whitespace-nowrap shrink-0">पाठ:</span>
+                  <span className="hidden sm:inline whitespace-nowrap shrink-0">{t.textLabel}</span>
                   <select
-                    aria-label="फ़ोटो या पाठ की भाषा चुनें"
+                    aria-label={t.textLabel}
                     value={sourceSelection}
                     onChange={(e) => {
                       const next = e.target.value as SourceLangSelection;
@@ -347,18 +371,18 @@ export default function App() {
                     }}
                     className="h-7 w-full min-w-0 sm:w-auto sm:max-w-[155px] rounded-lg border border-blue-200 bg-blue-50/70 px-1.5 sm:px-2 text-[10px] sm:text-xs font-semibold text-blue-900 focus:border-blue-700 focus:bg-white focus:outline-none"
                   >
-                    <option value="auto">पाठ: ऑटो</option>
-                    <optgroup label={`मुख्य (${primarySourceLangs.length})`}>
+                    <option value="auto">{t.autoOptionPrefix}</option>
+                    <optgroup label={`${primarySourceLangs.length}`}>
                       {primarySourceLangs.map((lang) => (
                         <option key={lang.code} value={lang.code}>
-                          {lang.labelHi} ({lang.nativeName})
+                          {uiLang === 'en' ? lang.nativeName : `${lang.labelHi} (${lang.nativeName})`}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label={`विश्व भाषाएँ (${worldSourceLangs.length})`}>
+                    <optgroup label={`${worldSourceLangs.length}`}>
                       {worldSourceLangs.map((lang) => (
                         <option key={lang.code} value={lang.code}>
-                          {lang.labelHi} ({lang.nativeName})
+                          {uiLang === 'en' ? lang.nativeName : `${lang.labelHi} (${lang.nativeName})`}
                         </option>
                       ))}
                     </optgroup>
@@ -366,25 +390,26 @@ export default function App() {
                 </label>
 
                 <label className="flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-slate-600 min-w-0">
-                  <span className="hidden sm:inline whitespace-nowrap shrink-0">अर्थ:</span>
+                  <span className="hidden sm:inline whitespace-nowrap shrink-0">{t.meaningLabel}</span>
                   <select
-                    aria-label="अर्थ की भाषा चुनें"
+                    aria-label={t.meaningLabel}
                     value={targetLang}
                     onChange={(e) => setTargetLang(e.target.value as TargetLangCode)}
                     className="h-7 w-full min-w-0 sm:w-auto sm:max-w-[155px] rounded-lg border border-slate-200 bg-slate-50 px-1.5 sm:px-2 text-[10px] sm:text-xs font-semibold text-slate-800 focus:border-blue-700 focus:bg-white focus:outline-none"
                   >
-                    <optgroup label="भारतीय भाषाएँ (14)">
+                    <optgroup label="Indian (14)">
                       {INDIAN_LANGUAGES.map((lang) => (
                         <option key={lang.code} value={lang.code}>
-                          {lang.labelHi}
-                          {lang.nativeName !== lang.labelHi ? ` (${lang.nativeName})` : ''}
+                          {uiLang === 'en'
+                            ? lang.nativeName
+                            : `${lang.labelHi}${lang.nativeName !== lang.labelHi ? ` (${lang.nativeName})` : ''}`}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="विश्व भाषाएँ (15)">
+                    <optgroup label="World (15)">
                       {WORLD_LANGUAGES.map((lang) => (
                         <option key={lang.code} value={lang.code}>
-                          {lang.labelHi} ({lang.nativeName})
+                          {uiLang === 'en' ? lang.nativeName : `${lang.labelHi} (${lang.nativeName})`}
                         </option>
                       ))}
                     </optgroup>
@@ -393,9 +418,9 @@ export default function App() {
 
                 <div className="hidden sm:grid grid-cols-3 gap-0.5 rounded-lg bg-slate-100 p-0.5 shrink-0">
                   {[
-                    { id: 'auto' as ConnectionMode, label: 'ऑटो' },
-                    { id: 'online' as ConnectionMode, label: 'ऑनलाइन' },
-                    { id: 'offline' as ConnectionMode, label: 'ऑफ़लाइन' },
+                    { id: 'auto' as ConnectionMode, label: t.modeAuto },
+                    { id: 'online' as ConnectionMode, label: t.modeOnline },
+                    { id: 'offline' as ConnectionMode, label: t.modeOffline },
                   ].map((opt) => (
                     <button
                       key={opt.id}
@@ -526,7 +551,7 @@ export default function App() {
               }`}
             >
               <Camera className="h-[18px] w-[18px]" />
-              <span className="whitespace-nowrap">स्कैन</span>
+              <span className="whitespace-nowrap">{t.navScan}</span>
             </button>
 
             <button
@@ -537,7 +562,7 @@ export default function App() {
               }`}
             >
               <BookOpen className="h-[18px] w-[18px]" />
-              <span className="whitespace-nowrap">पढ़ें</span>
+              <span className="whitespace-nowrap">{t.navRead}</span>
             </button>
 
             <button
@@ -548,7 +573,7 @@ export default function App() {
               }`}
             >
               <Library className="h-[18px] w-[18px]" />
-              <span className="whitespace-nowrap">किताबें</span>
+              <span className="whitespace-nowrap">{t.navBooks}</span>
             </button>
           </div>
         </nav>

@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
+import { UiLangProvider } from './engine/uiLang.tsx';
 import './index.css';
 
 if (
@@ -11,4 +12,8 @@ if (
   registerSW({ immediate: true });
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <UiLangProvider>
+    <App />
+  </UiLangProvider>
+);

@@ -57,6 +57,7 @@ import {
   translateParagraphForSource,
 } from '../engine/translator';
 import { SpeechMode, useOfflineSpeech } from '../hooks/useOfflineSpeech';
+import { useUiLang } from '../engine/uiLang';
 
 export interface ReaderBookContext {
   bookTitle: string;
@@ -111,8 +112,13 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   isWordSaved,
   onToggleSaveWord,
 }) => {
+  const { uiLang, t } = useUiLang();
   const langInfo = getTargetLanguage(targetLang);
   const srcInfo = getSourceLanguage(sourceLang);
+  const targetName = uiLang === 'en' ? langInfo.nativeName : langInfo.labelHi;
+  const srcName = uiLang === 'en' ? srcInfo.nativeName : srcInfo.labelHi;
+  const uiMsg = (en: string, gu: string, hi: string) =>
+    uiLang === 'en' ? en : uiLang === 'gu' ? gu : hi;
   const isHindi = targetLang === 'hi';
   const isEnglishSource = sourceLang === 'en';
   const useLocalDict = isEnglishSource && isHindi;
@@ -902,7 +908,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 }
               }}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0"
-              aria-label={bookContext ? 'किताब पर वापस जाएँ' : 'वापस जाएँ'}
+              aria-label={bookContext ? t.backToAllBooks : t.back}
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
@@ -919,7 +925,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 setDraftText(rawText);
                 setIsEditing((v) => !v);
               }}
-              aria-label="सुधारें"
+              aria-label={t.editBtn}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
             >
               <Edit3 className="h-3.5 w-3.5" />
@@ -934,7 +940,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               ) : (
                 <Save className="h-3.5 w-3.5" />
               )}
-              सेव
+              {t.backupSave}
             </button>
           </div>
         </div>
@@ -963,7 +969,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-indigo-200 bg-white px-2 text-[10px] font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-40 whitespace-nowrap"
               >
                 <ChevronLeft className="h-3 w-3" />
-                पिछला
+                {t.prev}
               </button>
               <button
                 type="button"
@@ -975,7 +981,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 }`}
               >
                 <Check className="h-3 w-3" />
-                {bookContext.isCompleted ? 'पूरा हुआ' : 'पूरा टिक'}
+                {bookContext.isCompleted ? t.chapterDoneShort : t.markDoneShort}
               </button>
               <button
                 type="button"
@@ -986,7 +992,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 }}
                 className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-indigo-200 bg-white px-2 text-[10px] font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-40 whitespace-nowrap"
               >
-                अगला
+                {t.nextShort}
                 <ChevronRight className="h-3 w-3" />
               </button>
             </div>
@@ -996,22 +1002,24 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         {/* Detected Source Language Badge + 1-Tap Override */}
         <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="font-semibold text-slate-600 shrink-0">पाठ की भाषा:</span>
+            <span className="font-semibold text-slate-600 shrink-0">{t.textLabel}</span>
             <span className="font-bold text-blue-800 truncate">
-              {srcInfo.labelHi}
-              {srcInfo.nativeName !== srcInfo.labelHi ? ` (${srcInfo.nativeName})` : ''}
+              {srcName}
+              {uiLang !== 'en' && srcInfo.nativeName !== srcInfo.labelHi
+                ? ` (${srcInfo.nativeName})`
+                : ''}
             </span>
           </div>
           {onChangeSourceLang && (
             <select
-              aria-label="पाठ की भाषा बदलें"
+              aria-label={t.textLabel}
               value={sourceLang}
               onChange={(e) => onChangeSourceLang(e.target.value as SourceLangCode)}
               className="h-7 w-full sm:w-auto max-w-full min-w-0 rounded-md border border-slate-300 bg-white px-1.5 text-[10px] font-semibold text-slate-800 focus:border-blue-700 focus:outline-none"
             >
               {SOURCE_LANGUAGES.map((l) => (
                 <option key={l.code} value={l.code}>
-                  {l.labelHi} ({l.nativeName})
+                  {uiLang === 'en' ? l.nativeName : `${l.labelHi} (${l.nativeName})`}
                 </option>
               ))}
             </select>
@@ -1026,7 +1034,11 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           !preferOnline &&
           Object.keys(onlineRomanMap).length === 0 && (
             <p className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-700">
-              चीनी अक्षरों का पिनयिन उच्चारण देखने के लिए इंटरनेट चालू करें (ऑफ़लाइन में केवल मूल चीनी अक्षर दिखते हैं)।
+              {uiMsg(
+                'Turn on internet to load Pinyin pronunciation for Chinese characters (offline shows original text).',
+                'ચીની અક્ષરોના ઉચ્ચારણ માટે ઇન્ટરનેટ ચાલુ કરો.',
+                'चीनी अक्षरों का पिनयिन उच्चारण देखने के लिए इंटरनेट चालू करें (ऑफ़लाइन में केवल मूल चीनी अक्षर दिखते हैं)।'
+              )}
             </p>
           )}
 
@@ -1042,14 +1054,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700 whitespace-nowrap"
                   >
                     <Pause className="h-3.5 w-3.5" />
-                    यहीं रोकें
+                    {t.pauseHere}
                   </button>
                   <button
                     type="button"
                     onClick={stop}
                     className="inline-flex min-h-[36px] items-center rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                   >
-                    बंद करें
+                    {t.installClose}
                   </button>
                 </>
               ) : isPaused ? (
@@ -1060,19 +1072,19 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap"
                   >
                     <Play className="h-3.5 w-3.5" />
-                    यहीं से आगे सुनें
+                    {t.resumeHere}
                   </button>
                   <button
                     type="button"
                     onClick={() => handlePlayFullPage()}
                     className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-blue-700 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
                   >
-                    पूरा पेज शुरू से
+                    {t.fromStart}
                   </button>
                   <button
                     type="button"
                     onClick={stop}
-                    aria-label="रीसेट करें"
+                    aria-label={t.reset}
                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -1086,10 +1098,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 >
                   <Play className="h-3.5 w-3.5" />
                   {speechMode === 'hi'
-                    ? `${langInfo.labelHi} में सुनें`
+                    ? t.listenInLang(targetName)
                     : speechMode === 'both'
-                      ? `1 लाइन + ${langInfo.labelHi} सुनें`
-                      : 'पूरा पेज सुनें'}
+                      ? t.listenLinePlusLang(targetName)
+                      : t.listenFullPage}
                 </button>
               )}
             </div>
@@ -1099,9 +1111,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             <div className="flex flex-wrap items-center gap-1.5">
               <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
                 {[
-                  { label: 'धीरे', val: 0.65 },
-                  { label: 'सामान्य', val: 0.85 },
-                  { label: 'तेज़', val: 1.05 },
+                  { label: uiMsg('Slow', 'ધીમે', 'धीरे'), val: 0.65 },
+                  { label: uiMsg('Normal', 'સામાન્ય', 'सामान्य'), val: 0.85 },
+                  { label: uiMsg('Fast', 'ઝડપી', 'तेज़'), val: 1.05 },
                 ].map((opt) => (
                   <button
                     key={opt.val}
@@ -1124,16 +1136,8 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     voiceBoost === 1 ? 2 : voiceBoost === 2 ? 3 : voiceBoost === 3 ? 4 : 1
                   )
                 }
-                title="वॉइस बूस्टर (ऑनलाइन आवाज़ 4× तक तेज़ करें)"
-                aria-label={`वॉइस बूस्टर ${
-                  voiceBoost === 1
-                    ? '1× सामान्य'
-                    : voiceBoost === 2
-                      ? '2× तेज़'
-                      : voiceBoost === 3
-                        ? '3× ज़्यादा तेज़'
-                        : '4× अधिकतम बूस्ट'
-                }`}
+                title={t.boostTitle}
+                aria-label={`${t.boostTitle} ${voiceBoost}×`}
                 className={`inline-flex min-h-[30px] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   voiceBoost === 4
                     ? 'border-amber-600 bg-amber-500 text-white shadow-xs'
@@ -1155,12 +1159,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         {speechSupported && (
           <div className="space-y-1 border-t border-slate-100 pt-2">
             <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2 min-w-0">
-              <span className="text-[11px] font-semibold text-slate-600 shrink-0">सुनने की भाषा:</span>
+              <span className="text-[11px] font-semibold text-slate-600 shrink-0">
+                {uiMsg('Audio language:', 'સાંભળવાની ભાષા:', 'सुनने की भाषा:')}
+              </span>
               <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-0.5 w-full sm:flex-1 sm:max-w-[420px] min-w-0">
                 {[
-                  { id: 'both' as SpeechMode, label: `1 लाइन + ${langInfo.labelHi}` },
-                  { id: 'en' as SpeechMode, label: `सिर्फ़ ${srcInfo.labelHi}` },
-                  { id: 'hi' as SpeechMode, label: `सिर्फ़ ${langInfo.labelHi}` },
+                  { id: 'both' as SpeechMode, label: `1 + ${targetName}` },
+                  { id: 'en' as SpeechMode, label: uiMsg(`${srcName} only`, `ફક્ત ${srcName}`, `सिर्फ़ ${srcName}`) },
+                  { id: 'hi' as SpeechMode, label: uiMsg(`${targetName} only`, `ફક્ત ${targetName}`, `सिर्फ़ ${targetName}`) },
                 ].map((m) => (
                   <button
                     key={m.id}
@@ -1185,7 +1191,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {speechMode !== 'hi' && (preferOnline || voices.length > 0) && (
               <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2 pt-0.5 min-w-0">
                 <span className="text-[10px] font-semibold text-slate-600 shrink-0">
-                  {srcInfo.labelHi} आवाज़:
+                  {srcName} {uiMsg('voice:', 'અવાજ:', 'आवाज़:')}
                 </span>
                 <div className="flex items-center gap-1.5 w-full sm:flex-1 sm:max-w-[420px] min-w-0">
                   <select
@@ -1196,23 +1202,42 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     {preferOnline && isEnglishSource && (
                       <>
                         <option value={ONLINE_EN_IN_VOICE_ID}>
-                          ऑनलाइन भारतीय इंग्लिश (स्वतः)
+                          {uiMsg(
+                            'Online Indian English (Auto)',
+                            'ઓનલાઇન ભારતીય અંગ્રેજી (ઓટો)',
+                            'ऑनलाइन भारतीय इंग्लिश (स्वतः)'
+                          )}
                         </option>
                         <option value={ONLINE_EN_US_VOICE_ID}>
-                          ऑनलाइन इंग्लिश (US)
+                          {uiMsg(
+                            'Online English (US)',
+                            'ઓનલાઇન અંગ્રેજી (US)',
+                            'ऑनलाइन इंग्लिश (US)'
+                          )}
                         </option>
                       </>
                     )}
                     {preferOnline && !isEnglishSource && sourceHasOnlineTts && (
                       <option value={ONLINE_EN_IN_VOICE_ID}>
                         {sourceLang === 'sa'
-                          ? 'ऑनलाइन देवनागरी आवाज़ (स्वतः)'
-                          : `ऑनलाइन साफ़ ${srcInfo.labelHi} आवाज़ (स्वतः)`}
+                          ? uiMsg(
+                              'Online Devanagari voice (Auto)',
+                              'ઓનલાઇન દેવનાગરી અવાજ (ઓટો)',
+                              'ऑनलाइन देवनागरी आवाज़ (स्वतः)'
+                            )
+                          : uiMsg(
+                              `Online clear ${srcName} voice (Auto)`,
+                              `ઓનલાઇન સાફ ${srcName} અવાજ (ઓટો)`,
+                              `ऑनलाइन साफ़ ${srcName} आवाज़ (स्वतः)`
+                            )}
                       </option>
                     )}
                     {voices.map((v, idx) => (
                       <option key={`${v.voiceURI || v.name}-${v.lang}-${idx}`} value={v.name}>
-                        {v.name} {v.localService ? '(फ़ोन ऑफ़लाइन)' : '(फ़ोन ऑनलाइन)'}
+                        {v.name}{' '}
+                        {v.localService
+                          ? uiMsg('(Offline)', '(ઓફલાઇન)', '(फ़ोन ऑफ़लाइन)')
+                          : uiMsg('(Online)', '(ઓનલાઇન)', '(फ़ोन ऑनलाइन)')}
                       </option>
                     ))}
                   </select>
@@ -1227,7 +1252,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     }
                     className="inline-flex h-7 items-center rounded-md border border-blue-300 bg-blue-50 px-2 text-[10px] font-semibold text-blue-900 hover:bg-blue-100 whitespace-nowrap shrink-0"
                   >
-                    टेस्ट
+                    {uiMsg('Test', 'ટેસ્ટ', 'टेस्ट')}
                   </button>
                 </div>
               </div>
@@ -1236,7 +1261,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               ((preferOnline && langInfo.onlineTtsCode) || hindiVoices.length > 0) && (
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2 pt-0.5 min-w-0">
                   <span className="text-[10px] font-semibold text-slate-600 shrink-0">
-                    {langInfo.labelHi} आवाज़:
+                    {targetName} {uiMsg('voice:', 'અવાજ:', 'आवाज़:')}
                   </span>
                   <div className="flex items-center gap-1.5 w-full sm:flex-1 sm:max-w-[420px] min-w-0">
                     <select
@@ -1246,12 +1271,19 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     >
                       {preferOnline && langInfo.onlineTtsCode && (
                         <option value={ONLINE_HINDI_VOICE_ID}>
-                          ऑनलाइन साफ़ {langInfo.labelHi} आवाज़ (स्वतः)
+                          {uiMsg(
+                            `Online clear ${targetName} voice (Auto)`,
+                            `ઓનલાઇન સાફ ${targetName} અવાજ (ઓટો)`,
+                            `ऑनलाइन साफ़ ${targetName} आवाज़ (स्वतः)`
+                          )}
                         </option>
                       )}
                       {hindiVoices.map((v, idx) => (
                         <option key={`${v.voiceURI || v.name}-${v.lang}-${idx}`} value={v.name}>
-                          {v.name} {v.localService ? '(फ़ोन ऑफ़लाइन)' : '(फ़ोन ऑनलाइन)'}
+                          {v.name}{' '}
+                          {v.localService
+                            ? uiMsg('(Offline)', '(ઓફલાઇન)', '(फ़ोन ऑफ़लाइन)')
+                            : uiMsg('(Online)', '(ઓનલાઇન)', '(फ़ोन ऑनलाइन)')}
                         </option>
                       ))}
                     </select>
@@ -1260,7 +1292,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                       onClick={() => speakHindiBlock(langInfo.testPhrase)}
                       className="inline-flex h-7 items-center rounded-md border border-emerald-300 bg-emerald-50 px-2 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap shrink-0"
                     >
-                      टेस्ट
+                      {uiMsg('Test', 'ટેસ્ટ', 'टेस्ट')}
                     </button>
                   </div>
                 </div>
@@ -1270,13 +1302,21 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 (preferOnline && !langInfo.onlineTtsCode && !hasHindiVoice)) && (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] leading-relaxed font-medium text-amber-950">
                   {preferOnline && !langInfo.onlineTtsCode
-                    ? `${langInfo.labelHi} का ऑनलाइन ऑडियो उपलब्ध नहीं है। इसका लिखित अनुवाद ऊपर दिखेगा; आवाज़ के लिए फ़ोन में `
-                    : `ऑफ़लाइन ${langInfo.labelHi} आवाज़ आपके डिवाइस में डाउनलोड नहीं है। "ऑटो / ऑनलाइन" चुनें या फ़ोन की `}
+                    ? uiMsg(
+                        `Online audio for ${targetName} is unavailable. Written translation appears below; for voice download `,
+                        `${targetName} નો ઓનલાઇન અવાજ ઉપલબ્ધ નથી. અવાજ માટે ફોનમાં `,
+                        `${targetName} का ऑनलाइन ऑडियो उपलब्ध नहीं है। इसका लिखित अनुवाद ऊपर दिखेगा; आवाज़ के लिए फ़ोन में `
+                      )
+                    : uiMsg(
+                        `Offline ${targetName} voice is not installed. Pick Auto/Online or install in `,
+                        `ઓફલાઇન ${targetName} અવાજ ડાઉનલોડ નથી. "ઓટો / ઓનલાઇન" પસંદ કરો અથવા ફોનના `,
+                        `ऑफ़लाइन ${targetName} आवाज़ आपके डिवाइस में डाउनलोड नहीं है। "ऑटो / ऑनलाइन" चुनें या फ़ोन की `
+                      )}
                   <strong>
                     Settings → Text-to-speech output → Google Speech → Install voice data →{' '}
                     {langInfo.offlineHintHi}
-                  </strong>{' '}
-                  डाउनलोड करें।
+                  </strong>
+                  .
                 </p>
               )}
             {audioNotice && (
@@ -1285,7 +1325,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 <button
                   type="button"
                   onClick={clearAudioNotice}
-                  aria-label="सूचना बंद करें"
+                  aria-label={t.installClose}
                   className="shrink-0 rounded p-0.5 text-rose-700 hover:bg-rose-100"
                 >
                   <X className="h-3 w-3" />
@@ -1300,12 +1340,12 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           {speechSupported && (
             <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5">
               <span className="px-1.5 text-[10px] font-semibold text-slate-600 whitespace-nowrap">
-                रुकें:
+                {uiMsg('Stop:', 'રોકો:', 'रुकें:')}
               </span>
               {[
-                { label: 'पूरा पेज', val: null },
-                { label: '5 लाइन', val: 5 },
-                { label: '10 लाइन', val: 10 },
+                { label: t.fullPageOpt, val: null },
+                { label: t.lines5Opt, val: 5 },
+                { label: t.lines10Opt, val: 10 },
               ].map((opt) => (
                 <button
                   key={String(opt.val)}
@@ -1335,7 +1375,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 }`}
               >
                 <ImageIcon className="h-3.5 w-3.5" />
-                फ़ोटो
+                {t.sourcePhotoBtn}
               </button>
             )}
             <button
@@ -1348,7 +1388,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               }`}
             >
               <ListChecks className="h-3.5 w-3.5" />
-              शब्द ({uniqueWords.length})
+              {t.wordsBtn} ({uniqueWords.length})
             </button>
             <button
               type="button"
@@ -1362,7 +1402,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                   : 'border-slate-200 bg-white text-slate-700'
               }`}
             >
-              {showLineMode ? 'एक साथ' : 'लाइन से'}
+              {showLineMode ? t.together : t.byLine}
             </button>
           </div>
         </div>
@@ -1372,20 +1412,20 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           <div className="space-y-1.5 border-t border-slate-100 pt-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-slate-600">
-                आपकी खींची हुई असली फ़ोटो (लाइन मिलाने के लिए)
+                {t.sourcePhotoLabel}
               </span>
               <button
                 type="button"
                 onClick={() => setShowSourcePhoto(false)}
                 className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
               >
-                छुपाएँ
+                {t.hideMeaning}
               </button>
             </div>
             <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-900/5">
               <img
                 src={sourceImage}
-                alt="स्कैन की गई किताब का पेज"
+                alt={t.sourcePhotoLabel}
                 className="max-h-[260px] w-full object-contain"
               />
             </div>
@@ -1408,10 +1448,22 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             />
             <span>
               {isPaused
-                ? 'लाल डॉट वाली जगह पर पढ़ना रोका गया है — "यहीं से आगे सुनें" दबाकर वहीं से शुरू करें।'
+                ? uiMsg(
+                    'Paused at the red dot — tap "Resume Here" to continue from this exact spot.',
+                    'લાલ ડોટ પર રોકાયું છે — "અહીંથી આગળ સાંભળો" દબાવીને શરૂ કરો.',
+                    'लाल डॉट वाली जगह पर पढ़ना रोका गया है — "यहीं से आगे सुनें" दबाकर वहीं से शुरू करें।'
+                  )
                 : activePhase === 'hi'
-                  ? `अभी ${langInfo.labelHi} में समझा रहा है (हरी हाईलाइट लाइन) — इसके बाद अगली ${srcInfo.labelHi} लाइन चलेगी।`
-                  : `अभी ${srcInfo.labelHi} लाइन पढ़ रहा है (नीली लाइन) — इसके तुरंत बाद इसका ${langInfo.labelHi} अर्थ सुनाया जाएगा।`}
+                  ? uiMsg(
+                      `Explaining in ${targetName} (green highlight) — next ${srcName} line follows.`,
+                      `હમણાં ${targetName} માં સમજાવી રહ્યું છે (લીલી લાઇન).`,
+                      `अभी ${targetName} में समझा रहा है (हरी हाईलाइट लाइन) — इसके बाद अगली ${srcName} लाइन चलेगी।`
+                    )
+                  : uiMsg(
+                      `Reading ${srcName} line (blue highlight) — ${targetName} meaning plays next.`,
+                      `હમણાં ${srcName} લાઇન વાંચી રહ્યું છે (વાદળી લાઇન).`,
+                      `अभी ${srcName} लाइन पढ़ रहा है (नीली लाइन) — इसके तुरंत बाद इसका ${targetName} अर्थ सुनाया जाएगा।`
+                    )}
             </span>
           </div>
         )}
@@ -1437,14 +1489,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 onClick={() => setIsEditing(false)}
                 className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700"
               >
-                रद्द करें
+                {t.cancel}
               </button>
               <button
                 type="button"
                 onClick={handleSaveEdits}
                 className="min-h-[34px] rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white"
               >
-                लागू करें
+                {t.save}
               </button>
             </div>
           </div>
@@ -1486,20 +1538,20 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           {selectedWord.hindi}
                         </span>
                       ) : isLookingUpWord ? (
-                        <span className="text-xs font-semibold text-blue-700">अर्थ खोज रहे हैं...</span>
+                        <span className="text-xs font-semibold text-blue-700">{t.lookingUp}</span>
                       ) : (
                         <span className="text-xs font-semibold text-amber-800">
                           {useLocalDict
-                            ? 'ऑफ़लाइन शब्दकोश में नहीं'
+                            ? uiMsg('Not in offline dictionary', 'ઓફલાઇન શબ્દકોશમાં નથી', 'ऑफ़लाइन शब्दकोश में नहीं')
                             : preferOnline
-                              ? `${langInfo.labelHi} अर्थ अभी उपलब्ध नहीं`
-                              : `${langInfo.labelHi} अर्थ के लिए ऑनलाइन चालू करें`}
+                              ? uiMsg(`${targetName} meaning unavailable`, `${targetName} અર્થ ઉપલબ્ધ નથી`, `${targetName} अर्थ अभी उपलब्ध नहीं`)
+                              : uiMsg(`Enable Online for ${targetName} meaning`, `${targetName} અર્થ માટે ઓનલાઇન ચાલુ કરો`, `${targetName} अर्थ के लिए ऑनलाइन चालू करें`)}
                         </span>
                       )}
                     </div>
                     {practice.chunksEn.length > 1 && (
                       <div className="text-[11px] font-medium text-slate-700">
-                        टुकड़ों में:{' '}
+                        {t.partsListen}:{' '}
                         <span className="font-semibold text-slate-900">
                           {practice.chunksEn.join(' · ')}
                         </span>{' '}
@@ -1535,7 +1587,9 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                       ) : (
                         <Square className="h-3.5 w-3.5 text-slate-500" />
                       )}
-                      {isTicked ? 'टिक है' : 'टिक करें'}
+                      {isTicked
+                        ? uiMsg('Ticked', 'ટિક કરેલ', 'टिक है')
+                        : uiMsg('Tick', 'ટિક કરો', 'टिक करें')}
                     </button>
                     <button
                       type="button"
@@ -1547,7 +1601,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           sourceLang,
                         })
                       }
-                      aria-label="शब्द सहेजें"
+                      aria-label={t.saveWordAria}
                       className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border ${
                         isWordSaved(selectedWord.clean, sourceLang)
                           ? 'border-emerald-700 bg-emerald-50 text-emerald-800'
@@ -1563,7 +1617,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                     <button
                       type="button"
                       onClick={() => setSelectedWord(null)}
-                      aria-label="बंद करें"
+                      aria-label={t.installClose}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-white"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -1579,7 +1633,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                       className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-700 px-2.5 text-[11px] font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
                     >
                       <RotateCcw className="h-3 w-3" />
-                      धीरे दोबारा सुनें
+                      {t.slowListen}
                     </button>
                     {practice.chunksEn.length > 1 && (
                       <button
@@ -1590,7 +1644,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-300 bg-white px-2.5 text-[11px] font-semibold text-blue-900 hover:bg-blue-100 whitespace-nowrap"
                       >
                         <Volume2 className="h-3 w-3" />
-                        टुकड़ों में सुनें
+                        {t.partsListen}
                       </button>
                     )}
                     <button
@@ -1638,7 +1692,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                       className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
                     >
                       <Volume2 className="h-3 w-3" />
-                      {langInfo.labelHi} अर्थ सुनें
+                      {t.meanListen(targetName)}
                     </button>
                     {selectedWordLoc && (
                       <>
@@ -1676,7 +1730,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-700 bg-white px-2.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-50 whitespace-nowrap"
                         >
                           <Volume2 className="h-3 w-3" />
-                          यह 1 लाइन + {langInfo.labelHi}
+                          {t.listenLinePlusLang(targetName)}
                         </button>
                         <button
                           type="button"
@@ -1721,7 +1775,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           className="inline-flex h-8 items-center gap-1 rounded-lg bg-emerald-700 px-2.5 text-[11px] font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
                         >
                           <Play className="h-3 w-3" />
-                          यहीं से आगे
+                          {t.continueReading}
                         </button>
                       </>
                     )}
@@ -1738,7 +1792,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         <section className="rounded-2xl border border-amber-200 bg-amber-50/80 p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold text-amber-950">
-              ✓ टिक किए कठिन शब्द ({tickedWords.length}) — सुनने के लिए टैप करें
+              {t.tickedWordsTitle(tickedWords.length)}
             </span>
             <div className="flex items-center gap-1.5">
               {speechSupported && (
@@ -1757,7 +1811,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                   className="inline-flex h-7 items-center gap-1 rounded-lg bg-amber-700 px-2 text-[10px] font-semibold text-white hover:bg-amber-800 whitespace-nowrap"
                 >
                   <Volume2 className="h-3 w-3" />
-                  सब सुनें
+                  {t.listenAll}
                 </button>
               )}
               <button
@@ -1765,7 +1819,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 onClick={() => setTickedWords([])}
                 className="text-[10px] font-semibold text-amber-900 hover:underline"
               >
-                साफ़ करें
+                {uiMsg('Clear', 'સાફ કરો', 'साफ़ करें')}
               </button>
             </div>
           </div>
@@ -1806,13 +1860,13 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
       {showWordsDrawer && (
         <section className="rounded-2xl border border-slate-200 bg-white p-3">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-slate-700">शब्द-अर्थ (खोजें या टैप करें)</h2>
+            <h2 className="text-xs font-semibold text-slate-700">{t.wordLookupTitle}</h2>
             <button
               type="button"
               onClick={() => setShowWordsDrawer(false)}
               className="text-xs text-slate-500"
             >
-              बंद करें
+              {t.installClose}
             </button>
           </div>
           <form
@@ -1878,7 +1932,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 dir={srcInfo.rtl ? 'rtl' : undefined}
                 value={wordSearchQuery}
                 onChange={(e) => setWordSearchQuery(e.target.value)}
-                placeholder={`${srcInfo.labelHi} का कोई भी शब्द लिखकर ${langInfo.labelHi} अर्थ देखें...`}
+                placeholder={t.searchWordPlaceholder}
                 className="h-8 w-full rounded-lg border border-slate-300 bg-slate-50 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:bg-white focus:outline-none"
               />
             </div>
@@ -1886,7 +1940,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               type="submit"
               className="inline-flex h-8 items-center rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
             >
-              खोजें
+              {t.searchBtn}
             </button>
           </form>
           <div className="grid max-h-[190px] grid-cols-2 gap-1.5 overflow-y-auto">
@@ -1920,10 +1974,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                   {token.foundInDict
                     ? token.hindi
                     : useLocalDict
-                      ? 'शब्दकोश में नहीं'
+                      ? uiMsg('Not in dict', 'શબ્દકોશમાં નથી', 'शब्दकोश में नहीं')
                       : preferOnline
-                        ? 'टैप करके खोजें'
-                        : 'ऑनलाइन चालू करें'}
+                        ? uiMsg('Tap to search', 'ટેપ કરી શોધો', 'टैप करके खोजें')
+                        : uiMsg('Enable Online', 'ઓનલાઇન ચાલુ કરો', 'ऑनलाइन चालू करें')}
                 </span>
               </button>
             ))}
@@ -1936,10 +1990,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
         <>
           <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-200/80 p-1 w-full min-w-0">
             {[
-              { id: 'all', label: 'तीनों साथ' },
-              { id: 'english', label: srcInfo.labelHi },
-              { id: 'pron', label: 'कैसे पढ़ें' },
-              { id: 'hindi', label: `${langInfo.labelHi} अर्थ` },
+              { id: 'all', label: t.paneAll },
+              { id: 'english', label: srcName },
+              { id: 'pron', label: t.readPronLabel },
+              { id: 'hindi', label: t.paneMeaning(targetName) },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -1958,7 +2012,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {(activePane === 'all' || activePane === 'english') && (
               <div className="min-w-0">
                 <h2 className="text-[11px] font-semibold text-slate-500">
-                  1. {srcInfo.labelHi} पाठ (शब्द पर टैप करें)
+                  {t.sectionOriginalTitle(srcName)}
                 </h2>
                 <div className="mt-2 space-y-2.5">
                   {paragraphs.map((para, pIdx) => {
@@ -2085,10 +2139,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {(activePane === 'all' || activePane === 'pron') && (
               <div className={activePane === 'all' ? 'border-t border-slate-100 pt-3' : ''}>
                 <h2 className="text-[11px] font-semibold text-blue-700">
-                  2. कैसे पढ़ते हैं — फ़ोटो जैसी लाइनें (
+                  {t.sectionPronTitle} (
                   {pronIsDeva && langInfo.category === 'world'
-                    ? 'हिंदी लिपि में उच्चारण'
-                    : `${langInfo.labelHi} लिपि में उच्चारण`}
+                    ? uiMsg('Devanagari', 'હિન્દી લિપિ', 'हिंदी लिपि')
+                    : targetName}
                   )
                 </h2>
                 <div className="mt-2 space-y-3">
@@ -2187,14 +2241,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-1 min-w-0">
                     <h2 className="text-[11px] font-semibold text-emerald-700">
-                      3. {langInfo.labelHi} अनुवाद (पूरे वाक्य का अर्थ)
+                      {t.sectionMeaningTitle(targetName)}
                     </h2>
                     {preferOnline && (
                       <span className="text-[10px] font-semibold text-blue-700 whitespace-nowrap">
                         {isEnhancingOnline
-                          ? '· ऑनलाइन सुधार...'
+                          ? uiMsg('· Loading...', '· લોડ થઈ રહ્યું છે...', '· ऑनलाइन सुधार...')
                           : hasOnlineEnhanced && !hasMissingTargetTranslations
-                            ? '· ऑनलाइन शुद्ध'
+                            ? uiMsg('· Enhanced', '· ઓનલાઇન શુદ્ધ', '· ऑनलाइन शुद्ध')
                             : ''}
                       </span>
                     )}
@@ -2207,7 +2261,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        दोबारा लोड
+                        {uiMsg('Retry', 'ફરી લોડ', 'दोबारा लोड')}
                       </button>
                     )}
                     {speechSupported && (
@@ -2217,7 +2271,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
                       >
                         <Volume2 className="h-3 w-3" />
-                        {langInfo.labelHi} सुनें
+                        {t.listenTarget(targetName)}
                       </button>
                     )}
                   </div>
@@ -2261,7 +2315,11 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                               `${sent.hindi} `
                             ) : isEnhancingOnline ? (
                               <span className="text-xs font-medium text-blue-700">
-                                {`${langInfo.labelHi} अनुवाद लोड हो रहा है... `}
+                                {uiMsg(
+                                  `Loading ${targetName} translation... `,
+                                  `${targetName} અનુવાદ લોડ થઈ રહ્યો છે... `,
+                                  `${targetName} अनुवाद लोड हो रहा है... `
+                                )}
                               </span>
                             ) : preferOnline ? (
                               <button
@@ -2269,11 +2327,19 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                                 onClick={retryOnlineTranslations}
                                 className="text-xs font-medium text-amber-800 underline underline-offset-2 hover:text-amber-950 mr-1"
                               >
-                                {`${langInfo.labelHi} अनुवाद लोड नहीं हुआ — पुनः प्रयास करें`}
+                                {uiMsg(
+                                  `${targetName} translation failed — retry`,
+                                  `${targetName} અનુવાદ લોડ થયો નથી — ફરી પ્રયાસ કરો`,
+                                  `${targetName} अनुवाद लोड नहीं हुआ — पुनः प्रयास करें`
+                                )}
                               </button>
                             ) : (
                               <span className="text-xs font-medium text-amber-800">
-                                {`${langInfo.labelHi} अनुवाद के लिए "ऑनलाइन" चुनें। `}
+                                {uiMsg(
+                                  `Switch to Online for ${targetName} translation. `,
+                                  `${targetName} અનુવાદ માટે "ઓનલાઇન" પસંદ કરો. `,
+                                  `${targetName} अनुवाद के लिए "ऑनलाइन" चुनें। `
+                                )}
                               </span>
                             )}
                           </span>
@@ -2357,7 +2423,11 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         line.hindi
                       ) : isEnhancingOnline ? (
                         <span className="font-medium text-blue-700">
-                          {langInfo.labelHi} अनुवाद लोड हो रहा है...
+                          {uiMsg(
+                            `Loading ${targetName} translation...`,
+                            `${targetName} અનુવાદ લોડ થઈ રહ્યો છે...`,
+                            `${targetName} अनुवाद लोड हो रहा है...`
+                          )}
                         </span>
                       ) : preferOnline ? (
                         <button
@@ -2365,11 +2435,19 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                           onClick={retryOnlineTranslations}
                           className="font-medium text-amber-800 underline underline-offset-2 hover:text-amber-950"
                         >
-                          {langInfo.labelHi} अनुवाद पुनः प्रयास करें
+                          {uiMsg(
+                            `Retry ${targetName} translation`,
+                            `${targetName} અનુવાદ ફરી પ્રયાસ કરો`,
+                            `${targetName} अनुवाद पुनः प्रयास करें`
+                          )}
                         </button>
                       ) : (
                         <span className="font-medium text-amber-800">
-                          {langInfo.labelHi} अनुवाद के लिए &quot;ऑनलाइन&quot; चुनें
+                          {uiMsg(
+                            `Switch to Online for ${targetName}`,
+                            `${targetName} માટે ઓનલાઇન પસંદ કરો`,
+                            `${targetName} अनुवाद के लिए "ऑनलाइन" चुनें`
+                          )}
                         </span>
                       )}
                     </p>
@@ -2381,11 +2459,11 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         onClick={() =>
                           handleSpeakSingleSentence(line.english, index, line.hindi, true)
                         }
-                        aria-label={`यह 1 लाइन ${srcInfo.labelHi} और ${langInfo.labelHi} में सुनें`}
+                        aria-label={t.listenLinePlusLang(targetName)}
                         className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-[10px] font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
                       >
                         <Volume2 className="h-3.5 w-3.5" />
-                        सुनें+{langInfo.labelHi}
+                        {t.listenPlusTarget(targetName)}
                       </button>
                       <button
                         type="button"
@@ -2429,7 +2507,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                         }}
                         className="inline-flex h-7 items-center gap-0.5 rounded-md bg-emerald-50 px-1.5 text-[10px] font-semibold text-emerald-800 border border-emerald-200 whitespace-nowrap"
                       >
-                        यहीं से
+                        {uiMsg('From here', 'અહીંથી', 'यहीं से')}
                       </button>
                     </div>
                   )}
@@ -2453,7 +2531,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
           >
             <ChevronLeft className="h-4 w-4" />
-            पिछला अध्याय
+            {t.prevChapter}
           </button>
 
           <button
@@ -2466,7 +2544,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             }`}
           >
             <Check className="h-4 w-4" />
-            {bookContext.isCompleted ? 'अध्याय पूरा ✓' : 'पूरा चिह्नित करें'}
+            {bookContext.isCompleted ? t.markedDone : t.markDone}
           </button>
 
           <button
@@ -2478,7 +2556,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             }}
             className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap"
           >
-            अगला अध्याय
+            {t.nextChapter}
             <ChevronRight className="h-4 w-4" />
           </button>
         </section>
@@ -2498,7 +2576,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1 text-xs font-semibold text-white hover:bg-rose-700 whitespace-nowrap"
               >
                 <Pause className="h-3.5 w-3.5" />
-                यहीं रोकें
+                {t.pauseHere}
               </button>
             ) : (
               <>
@@ -2508,14 +2586,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                   className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  यहीं से आगे सुनें
+                  {t.resumeHere}
                 </button>
                 <button
                   type="button"
                   onClick={() => handlePlayFullPage()}
                   className="inline-flex min-h-[34px] items-center rounded-xl border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
                 >
-                  शुरू से
+                  {t.fromStart}
                 </button>
               </>
             )}
