@@ -127,6 +127,51 @@ async function startServer() {
       },
       appType: 'spa',
     });
+
+    // HMR is disabled in this environment; prevent Vite 8's bundled client from
+    // opening a failing WebSocket to port 24678 on every page load.
+    app.use((req, res, next) => {
+      if (req.path !== '/@vite/client') {
+        next();
+        return;
+      }
+      delete req.headers['if-none-match'];
+      delete req.headers['if-modified-since'];
+      req.headers['accept-encoding'] = 'identity';
+
+      const chunks: Buffer[] = [];
+      const origWrite = res.write.bind(res);
+      const origEnd = res.end.bind(res);
+
+      res.write = ((chunk: unknown) => {
+        if (chunk) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+        }
+        return true;
+      }) as typeof res.write;
+
+      res.end = ((chunk?: unknown) => {
+        if (chunk && typeof chunk !== 'function') {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+        }
+        res.write = origWrite;
+        res.end = origEnd;
+        const raw = Buffer.concat(chunks).toString('utf8');
+        const patched = raw
+          .replace('await wsTransport.connect(handlers);', 'return;')
+          .replace('await wsTransport.disconnect();', 'return;')
+          .replace('wsTransport.send(data);', 'return;');
+        const out = Buffer.from(patched, 'utf8');
+        res.removeHeader('content-encoding');
+        res.removeHeader('etag');
+        res.setHeader('cache-control', 'no-store');
+        res.setHeader('content-length', String(out.byteLength));
+        return origEnd(out);
+      }) as typeof res.end;
+
+      next();
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');

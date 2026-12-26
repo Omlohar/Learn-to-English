@@ -6,11 +6,11 @@ import {
   CheckCircle2,
   ClipboardPaste,
   Crop,
-  ExternalLink,
   Image as ImageIcon,
   RotateCcw,
   RotateCw,
   ScanText,
+  Share2,
   Upload,
   X,
 } from 'lucide-react';
@@ -26,6 +26,7 @@ import {
   CropRegion,
   PreprocessMode,
   isOCRCancelledError,
+  preprocessImageForOCR,
   rotateImageDataUrl,
   runSmartMultilingualOCR,
 } from '../engine/ocr';
@@ -66,11 +67,6 @@ const QUICK_RETRY_LANGS: Array<{ code: SourceLangCode; label: string }> = [
 
 type InputSubTab = 'photo' | 'samples' | 'paste';
 
-const GOOGLE_LENS_WEB_URL = 'https://lens.google.com/';
-// Opens the real Google Lens camera via the Google app on Android (falls back to web if unavailable)
-const GOOGLE_LENS_ANDROID_INTENT_URL =
-  'intent://lens#Intent;package=com.google.android.googlequicksearchbox;scheme=googleapp;S.browser_fallback_url=https%3A%2F%2Flens.google.com%2F;end';
-
 interface CropTrim {
   top: number;
   bottom: number;
@@ -107,11 +103,6 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   const langInfo = getTargetLanguage(targetLang);
   const srcSelectionLabel =
     sourceSelection === 'auto' ? 'ऑटो पहचान' : getSourceLanguage(sourceSelection).labelHi;
-  const isAndroid = useMemo(
-    () => typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent),
-    []
-  );
-  const googleLensHref = isAndroid ? GOOGLE_LENS_ANDROID_INTENT_URL : GOOGLE_LENS_WEB_URL;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const manualTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const cropBoxRef = useRef<HTMLDivElement | null>(null);
@@ -131,6 +122,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   const [ocrStatus, setOcrStatus] = useState<string>('');
   const [ocrError, setOcrError] = useState<string>('');
   const [pasteHint, setPasteHint] = useState<string>('');
+  const [shareHint, setShareHint] = useState<string>('');
   const [showQuickLangPicker, setShowQuickLangPicker] = useState<boolean>(false);
   const [lowConfidenceDraft, setLowConfidenceDraft] = useState<{
     confidence: number;
@@ -473,6 +465,58 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
     [openRawTextChapter]
   );
 
+  const handleSharePhotoToLens = useCallback(async () => {
+    setShareHint('');
+    if (!selectedImage) {
+      setShareHint(
+        'पहले "फ़ोटो खींचें" या "गैलरी से चुनें" से फ़ोटो लें — फिर इस बटन से सीधे Google Lens में भेज पाएँगे।'
+      );
+      return;
+    }
+    setSubTab('photo');
+
+    try {
+      const cropRegion = trimToCropRegion(cropTrim);
+      const exportUrl =
+        rotation === 0 && !cropRegion
+          ? selectedImage
+          : await preprocessImageForOCR(selectedImage, {
+              rotationDeg: rotation,
+              mode: 'original',
+              crop: cropRegion,
+            });
+      const blob = await (await fetch(exportUrl)).blob();
+      const mimeType = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/png';
+      const ext = mimeType.includes('jpeg') || mimeType.includes('jpg') ? 'jpg' : 'png';
+      const file = new File([blob], `padhoguide-page.${ext}`, { type: mimeType });
+
+      const nav = navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+      if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
+        await nav.share({
+          files: [file],
+          title: 'PadhoGuide फ़ोटो',
+        });
+        setShareHint(
+          'शेयर शीट में "Google Lens" / "Search image" चुनकर टेक्स्ट कॉपी करें, फिर वापस आकर "पेस्ट करके पढ़ें" दबाएँ।'
+        );
+        return;
+      }
+
+      setShareHint(
+        'इस ब्राउज़र में सीधा शेयर उपलब्ध नहीं है। नीचे फ़ोटो पर देर तक दबाएँ (Long-press) और "Search image with Google Lens" चुनें।'
+      );
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return;
+      }
+      setShareHint(
+        'फ़ोटो शेयर नहीं हो सकी। नीचे फ़ोटो पर देर तक दबाएँ और "Search image with Google Lens" चुनें।'
+      );
+    }
+  }, [cropTrim, rotation, selectedImage]);
+
   const updateTrim = (side: keyof CropTrim, val: number) => {
     setCropTrim((prev) => {
       const next = { ...prev, [side]: Math.max(0, Math.min(85, Math.round(val))) };
@@ -582,16 +626,15 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         </div>
 
         <div className="mt-2 grid grid-cols-2 gap-2">
-          <a
-            href={googleLensHref}
-            target={isAndroid ? undefined : '_blank'}
-            rel={isAndroid ? undefined : 'noopener noreferrer'}
-            title="हाथ से लिखे, तिरछे या कठिन पेज के लिए Google Lens कैमरा ऐप खोलें"
+          <button
+            type="button"
+            onClick={() => void handleSharePhotoToLens()}
+            title="चुनी हुई फ़ोटो को शेयर शीट के ज़रिए असली Google Lens ऐप में भेजें"
             className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
           >
-            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-            Google Lens खोलें
-          </a>
+            <Share2 className="h-3.5 w-3.5 shrink-0" />
+            Lens में भेजें
+          </button>
           <button
             type="button"
             onClick={() => void handleClipboardPasteRead(true)}
@@ -602,6 +645,12 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             पेस्ट करके पढ़ें
           </button>
         </div>
+
+        {shareHint && (
+          <p className="mt-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-indigo-950">
+            {shareHint}
+          </p>
+        )}
 
         <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
           <input
@@ -705,7 +754,9 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                               ? 'invert(100%) grayscale(100%) contrast(120%)'
                               : 'none',
                     }}
-                    className="max-h-[200px] sm:max-h-[260px] w-auto rounded-lg object-contain select-none pointer-events-none"
+                    className={`max-h-[200px] sm:max-h-[260px] w-auto rounded-lg object-contain ${
+                      cropOpen ? 'select-none pointer-events-none' : ''
+                    }`}
                   />
                   {hasCrop && (
                     <>
@@ -1050,6 +1101,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                   {isProcessing ? 'स्कैन जारी...' : 'पूरा स्कैन करें'}
                 </button>
               </div>
+              {!isProcessing && (
+                <p className="text-[10px] leading-snug text-slate-500 text-center">
+                  हाथ से लिखे या बहुत कठिन पेज के लिए ऊपर <strong>&quot;Lens में भेजें&quot;</strong> दबाएँ (या फ़ोटो पर देर तक दबाकर Chrome में Lens चुनें)।
+                </p>
+              )}
             </div>
           ) : (
             <div className="flex min-h-[250px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/80 p-5 text-center">
@@ -1116,16 +1172,18 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
               कॉपी किया टेक्स्ट पेस्ट करें
             </button>
-            <a
-              href={googleLensHref}
-              target={isAndroid ? undefined : '_blank'}
-              rel={isAndroid ? undefined : 'noopener noreferrer'}
+            <button
+              type="button"
+              onClick={() => void handleSharePhotoToLens()}
               className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
             >
-              <ExternalLink className="h-3 w-3 shrink-0" />
-              Google Lens
-            </a>
+              <Share2 className="h-3 w-3 shrink-0" />
+              Lens में भेजें
+            </button>
           </div>
+          <p className="text-[11px] leading-relaxed text-slate-500">
+            कठिन या हाथ से लिखे पेज की फ़ोटो लेकर <strong>&quot;Lens में भेजें&quot;</strong> दबाएँ, Google Lens से टेक्स्ट कॉपी करें और ऊपर बटन से पेस्ट कर दें।
+          </p>
 
           {pasteHint && (
             <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-950">
