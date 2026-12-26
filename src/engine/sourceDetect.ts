@@ -121,7 +121,7 @@ const DEVANAGARI_STOPWORDS: Record<'hi' | 'mr' | 'ne' | 'sa', Set<string>> = {
     'कसे', 'काही', 'सर्व', 'मध्ये', 'कडे', 'वर', 'सोबत', 'करा', 'करतात', 'असते',
   ]),
   ne: new Set([
-    'छ', 'छन्', 'छैन', 'थियो', 'थिए', 'हो', 'होइन', 'र', 'को', 'का', 'की', 'मा',
+    'छ', 'छन्', 'छैन', 'थियो', 'थिए', 'हो', 'होइन', 'र', 'को', 'का', 'की',
     'ले', 'लाई', 'बाट', 'यो', 'त्यो', 'यी', 'ती', 'म', 'तिमी', 'तपाईं', 'हामी', 'उनी',
     'गर्नु', 'गरे', 'गर्छ', 'गर्छन्', 'भएको', 'भने', 'तर', 'पनि', 'अनि', 'धेरै', 'सबै',
   ]),
@@ -129,8 +129,21 @@ const DEVANAGARI_STOPWORDS: Record<'hi' | 'mr' | 'ne' | 'sa', Set<string>> = {
     'अस्ति', 'सन्ति', 'भवति', 'भवन्ति', 'इति', 'एव', 'तथा', 'यथा', 'च', 'न', 'वा',
     'नमो', 'नमः', 'अहम्', 'त्वम्', 'सः', 'सा', 'तत्', 'एतत्', 'विद्या', 'धर्मः', 'गुरुः',
     'किम्', 'कथम्', 'कुत्र', 'यदा', 'तदा', 'यदि', 'तर्हि', 'अत्र', 'तत्र', 'सर्वत्र',
+    'ॐ', 'अथ', 'स्वाहा', 'शान्तिः', 'शांतिः', 'त्वमेव', 'सद्गमय', 'तमसो', 'ज्योतिर्गमय',
+    'असतो', 'फलेषु', 'कदाचन', 'कर्मण्येवाधिकारस्ते', 'वक्रतुण्ड', 'वक्रतुंड', 'महाकाय',
+    'सूर्यकोटि', 'समप्रभ', 'निर्विघ्नं', 'कुरु', 'सर्वकार्येषु', 'सर्वदा', 'यस्य', 'तस्य',
+    'तस्मै', 'तस्मात्', 'मम', 'तव', 'सदा', 'सर्वम्', 'परम्', 'ब्रह्म', 'अपि', 'तु',
+    'वै', 'चेत्', 'प्रणमामि', 'नमामि', 'तत्सवितुर्वरेण्यं', 'भर्गो', 'देवस्य', 'धीमहि',
+    'धियो', 'नः', 'प्रचोदयात्', 'शरणं', 'प्रपद्ये', 'सत्यम्', 'शिवम्', 'सुन्दरम्',
+    'मङ्गलम्', 'मंगलम्', 'आत्मनः', 'बन्धुः', 'द्रविणम्', 'विष्णुः', 'शिवः',
+    'गुरुर्ब्रह्मा', 'गुरुर्विष्णुः', 'गुरुर्देवो', 'महेश्वरः', 'भूर्भुवः', 'स्वः',
   ]),
 };
+
+const NEPALI_STRONG_MARKERS = new Set([
+  'छ', 'छन्', 'छैन', 'थियो', 'थिए', 'होइन', 'लाई', 'बाट',
+  'गर्नु', 'गरे', 'गर्छ', 'गर्छन्', 'भएको', 'पनि', 'अनि', 'धेरै', 'सबै', 'तपाईं', 'हामी',
+]);
 
 function detectDevanagariLang(clean: string): DetectionResult {
   const scores: Record<'hi' | 'mr' | 'ne' | 'sa', number> = { hi: 0, mr: 0, ne: 0, sa: 0 };
@@ -139,12 +152,15 @@ function detectDevanagariLang(clean: string): DetectionResult {
   const marathiLa = (clean.match(/ळ/g) || []).length;
   scores.mr += marathiLa * 5;
 
-  const visargaHits = (clean.match(/ः/g) || []).length;
-  if (visargaHits >= 2) scores.sa += visargaHits * 2.5;
+  const omOrDoubleDanda = (clean.match(/[ॐ॥]/g) || []).length;
+  scores.sa += omOrDoubleDanda * 6;
 
-  // Classic Sanskrit final halant endings (अहम्, विनयम्, फलम्)
-  const sanskritHalantM = (clean.match(/म्(?:\s|[।॥,.!?]|$)/g) || []).length;
-  scores.sa += sanskritHalantM * 3;
+  const visargaHits = (clean.match(/ः/g) || []).length;
+  if (visargaHits >= 1) scores.sa += visargaHits * 2.5;
+
+  // Classic Sanskrit final halant word endings (अहम्, विनयम्, तत्, कस्मात्, फलम्)
+  const sanskritFinalHalant = (clean.match(/[क-ह]्(?:\s|[।॥,.!?]|$)/g) || []).length;
+  scores.sa += sanskritFinalHalant * 3.5;
 
   // Tokenize on whitespace and punctuation (Unicode-safe for Devanagari combining marks)
   const tokens = clean
@@ -152,11 +168,48 @@ function detectDevanagariLang(clean: string): DetectionResult {
     .map((t) => t.trim())
     .filter(Boolean);
 
+  let hiHits = 0;
+  let mrHits = 0;
+  let neStrongHits = 0;
+  let maTokens = 0;
+
   for (const tok of tokens) {
-    if (DEVANAGARI_STOPWORDS.hi.has(tok)) scores.hi += 2.5;
-    if (DEVANAGARI_STOPWORDS.mr.has(tok)) scores.mr += 3;
-    if (DEVANAGARI_STOPWORDS.ne.has(tok)) scores.ne += 3;
-    if (DEVANAGARI_STOPWORDS.sa.has(tok)) scores.sa += 3;
+    if (tok === 'मा') maTokens += 1;
+    if (DEVANAGARI_STOPWORDS.hi.has(tok)) {
+      scores.hi += 2.5;
+      hiHits += 1;
+    }
+    if (DEVANAGARI_STOPWORDS.mr.has(tok)) {
+      scores.mr += 3;
+      mrHits += 1;
+    }
+    if (DEVANAGARI_STOPWORDS.ne.has(tok)) {
+      scores.ne += 3;
+      if (NEPALI_STRONG_MARKERS.has(tok)) neStrongHits += 1;
+    }
+    if (DEVANAGARI_STOPWORDS.sa.has(tok)) {
+      scores.sa += 3;
+    }
+  }
+
+  // 'मा' means "in" in Nepali and "do not" in Sanskrit shlokas.
+  if (maTokens > 0) {
+    if (neStrongHits > 0) {
+      scores.ne += maTokens * 3;
+    } else if (hiHits === 0 && mrHits === 0) {
+      scores.sa += maTokens * 2;
+    }
+  }
+
+  // When zero modern Hindi/Marathi/Nepali grammar markers exist, classical Sanskrit
+  // anusvara word endings and heavy conjuncts strongly distinguish shlokas.
+  if (hiHits === 0 && mrHits === 0 && neStrongHits === 0) {
+    const anusvaraEndings = (clean.match(/[क-ह][ा-ौ]?ं(?:\s|[।॥,.!?]|$)/g) || []).length;
+    const conjunctHits = (
+      clean.match(/ष|ण[्ढडट]|द्य|द्व|ण्य|र्य|र्त|र्व|र्ध|र्म|र्ह|स्व|त्व|स्तु|स्ते|त्स|ज्ञ|क्ष|श्र/g) ||
+      []
+    ).length;
+    scores.sa += anusvaraEndings * 2 + conjunctHits * 0.9;
   }
 
   const langs: Array<'hi' | 'mr' | 'ne' | 'sa'> = ['hi', 'mr', 'ne', 'sa'];
@@ -173,6 +226,42 @@ function detectDevanagariLang(clean: string): DetectionResult {
     confidence: topScore >= 5 && topScore - runnerUp >= 2 ? 'high' : 'medium',
     script: 'devanagari',
   };
+}
+
+/**
+ * Auto-overrides the selected source language ONLY when the text clearly belongs to a
+ * different script (e.g. Devanagari Sanskrit pasted while default 'en' is selected) or is
+ * unmistakably Sanskrit pasted while Hindi is selected.
+ * Never overrides normal English/Latin text so English -> Hindi stays the default.
+ */
+export function detectScriptOverride(
+  text: string,
+  currentSelection: SourceLangCode
+): SourceLangCode | null {
+  const clean = text.trim();
+  if (!clean) return null;
+
+  const currentScript = getSourceLanguage(currentSelection).scriptFamily;
+  const detectedScript = detectScriptFamilyFromText(clean);
+
+  if (detectedScript !== currentScript) {
+    return detectLanguageFromText(clean).lang;
+  }
+
+  if (currentSelection === 'hi' && detectedScript === 'devanagari') {
+    const det = detectLanguageFromText(clean);
+    if (det.lang === 'sa') {
+      if (det.confidence === 'high') return 'sa';
+      const tokens = clean
+        .split(/[\s।॥,.;:!?'"()[\]{}\-–—]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const hasHindiStopword = tokens.some((tok) => DEVANAGARI_STOPWORDS.hi.has(tok));
+      if (!hasHindiStopword) return 'sa';
+    }
+  }
+
+  return null;
 }
 
 /**

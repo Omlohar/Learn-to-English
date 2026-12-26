@@ -30,7 +30,11 @@ import {
   rotateImageDataUrl,
   runSmartMultilingualOCR,
 } from '../engine/ocr';
-import { detectLanguageFromText, detectLanguageOnline } from '../engine/sourceDetect';
+import {
+  detectLanguageFromText,
+  detectLanguageOnline,
+  detectScriptOverride,
+} from '../engine/sourceDetect';
 import { useUiLang } from '../engine/uiLang';
 
 interface PhotoScannerWorkspaceProps {
@@ -407,6 +411,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
           } finally {
             setIsDetectingText(false);
           }
+        }
+      } else {
+        const scriptOverride = detectScriptOverride(trimmed, sourceSelection);
+        if (scriptOverride) {
+          detected = scriptOverride;
         }
       }
       const label = getSourceLanguage(detected).labelHi;

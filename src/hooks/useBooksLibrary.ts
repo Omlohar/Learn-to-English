@@ -10,7 +10,7 @@ import {
   sanitizeBooksList,
 } from '../engine/booksDb';
 import { SourceLangCode, SourceLangSelection } from '../engine/languages';
-import { detectLanguageFromText } from '../engine/sourceDetect';
+import { detectLanguageFromText, detectScriptOverride } from '../engine/sourceDetect';
 
 function todayLabelHi(): string {
   try {
@@ -28,8 +28,11 @@ function resolveChapterLang(
   rawText: string,
   defaultSelection: SourceLangSelection
 ): SourceLangCode {
-  if (defaultSelection !== 'auto') return defaultSelection;
-  return detectLanguageFromText(rawText).lang || 'en';
+  if (defaultSelection === 'auto') {
+    return detectLanguageFromText(rawText).lang || 'en';
+  }
+  const override = detectScriptOverride(rawText, defaultSelection);
+  return override || defaultSelection;
 }
 
 function buildBookChapters(

@@ -52,20 +52,57 @@ function isBadTranslationString(text: string): boolean {
   return /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE|PLEASE SELECT TWO|^\s*0\s*मी\s*\(/i.test(text);
 }
 
+function normalizeComparisonText(raw: string): string {
+  return raw
+    .replace(/[।॥,.!?;:'"()[\]{}\-–—]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function isValidEnglishPivotText(text: string | null | undefined): text is string {
+  if (!text) return false;
+  const trimmed = text.trim();
+  if (!trimmed || isBadTranslationString(trimmed)) return false;
+  const latinCount = (trimmed.match(/[A-Za-z]/g) || []).length;
+  const devanagariCount = (trimmed.match(/[\u0900-\u097F]/g) || []).length;
+  return latinCount >= 2 && latinCount > devanagariCount;
+}
+
+function isValidTargetOrPivotText(
+  text: string | null | undefined,
+  targetLang: TargetLangCode | 'en',
+  sourceText?: string,
+  sourceLang?: SourceLangCode
+): text is string {
+  if (targetLang === 'en') {
+    return isValidEnglishPivotText(text);
+  }
+  return isValidTargetText(text, targetLang, sourceText, sourceLang);
+}
+
 function isValidTargetText(
   text: string | null | undefined,
   targetLang: TargetLangCode,
-  sourceText?: string
+  sourceText?: string,
+  sourceLang?: SourceLangCode
 ): text is string {
   if (!text) return false;
   const trimmed = text.trim();
   if (!trimmed || isBadTranslationString(trimmed)) return false;
   if (!matchesLanguageScript(trimmed, targetLang)) return false;
-  // For Latin-script world languages (es, fr, de, etc.), reject exact untranslated English sentences
-  if (sourceText && getTargetLanguage(targetLang).isLatinScript) {
-    const srcNorm = normalizeSentenceKey(sourceText).toLowerCase();
-    const trNorm = normalizeSentenceKey(trimmed).toLowerCase();
-    if (srcNorm.split(/\s+/).length >= 3 && srcNorm === trNorm) {
+  if (sourceText) {
+    const srcNorm = normalizeComparisonText(sourceText);
+    const trNorm = normalizeComparisonText(trimmed);
+    const isDiffLang = Boolean(sourceLang && (sourceLang as string) !== (targetLang as string));
+    const wordCount = srcNorm ? srcNorm.split(/\s+/).length : 0;
+    // Reject untranslated verbatim echoes for Latin targets (3+ words) or cross-language pairs (2+ words, e.g. sa -> hi)
+    if (
+      srcNorm &&
+      srcNorm === trNorm &&
+      ((isDiffLang && wordCount >= 2) ||
+        (getTargetLanguage(targetLang).isLatinScript && wordCount >= 3))
+    ) {
       return false;
     }
   }
@@ -196,7 +233,7 @@ async function fetchWithTimeout(
 
 async function fetchGtxTranslation(
   text: string,
-  targetLang: TargetLangCode,
+  targetLang: TargetLangCode | 'en',
   externalSignal?: AbortSignal,
   sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
@@ -206,7 +243,13 @@ async function fetchGtxTranslation(
       sourceLang
     )}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(text)}`;
     const res = await fetchWithTimeout(url, 3200, externalSignal);
-    if (res.status === 429 || res.status === 403) {
+    const contentType = res.headers?.get?.('content-type') || '';
+    if (
+      res.status === 429 ||
+      res.status === 403 ||
+      (res.url && res.url.includes('/sorry')) ||
+      contentType.includes('text/html')
+    ) {
       gtxCooldownUntil = Date.now() + 60_000;
       return null;
     }
@@ -271,7 +314,7 @@ export async function fetchWordRomanizationOnline(
 
 async function fetchMyMemoryTranslation(
   text: string,
-  targetLang: TargetLangCode,
+  targetLang: TargetLangCode | 'en',
   externalSignal?: AbortSignal,
   sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
@@ -355,7 +398,7 @@ async function fetchMyMemoryTranslation(
             (c) =>
               c.seg === cleanLower &&
               c.score >= 0.9 &&
-              isValidTargetText(c.text, targetLang, clean) &&
+              isValidTargetOrPivotText(c.text, targetLang, clean, sourceLang) &&
               c.text.split(/\s+/).length <= 2
           );
         if (validExact.length > 0) {
@@ -379,7 +422,7 @@ async function fetchMyMemoryTranslation(
         }
       }
 
-      if (isValidTargetText(primary, targetLang, clean)) {
+      if (isValidTargetOrPivotText(primary, targetLang, clean, sourceLang)) {
         return primary;
       }
       // Fallback: inspect data.matches[] for a clean native-script translation
@@ -391,7 +434,7 @@ async function fetchMyMemoryTranslation(
             score: Number(m?.match) || 0,
             segLen: (m?.segment || '').trim().length,
           }))
-          .filter((c) => isValidTargetText(c.text, targetLang, clean))
+          .filter((c) => isValidTargetOrPivotText(c.text, targetLang, clean, sourceLang))
           .filter((c) => !isSingleWord || c.text.split(/\s+/).length <= 3)
           .sort((a, b) => {
             if (isSingleWord) {
@@ -419,7 +462,7 @@ async function fetchMyMemoryTranslation(
   return null;
 }
 
-async function fetchSingleTranslationReliable(
+async function fetchDirectTranslationReliable(
   text: string,
   targetLang: TargetLangCode,
   externalSignal?: AbortSignal,
@@ -430,16 +473,86 @@ async function fetchSingleTranslationReliable(
   if ((sourceLang as string) === (targetLang as string)) return clean;
 
   const gtx = await fetchGtxTranslation(clean, targetLang, externalSignal, sourceLang);
-  if (isValidTargetText(gtx, targetLang, clean)) {
+  if (isValidTargetText(gtx, targetLang, clean, sourceLang)) {
     return gtx.trim();
   }
   if (externalSignal?.aborted) return null;
 
   const mm = await fetchMyMemoryTranslation(clean, targetLang, externalSignal, sourceLang);
-  if (isValidTargetText(mm, targetLang, clean)) {
+  if (isValidTargetText(mm, targetLang, clean, sourceLang)) {
     return mm.trim();
   }
   return null;
+}
+
+async function fetchSanskritToEnglishPivot(
+  text: string,
+  externalSignal?: AbortSignal
+): Promise<string | null> {
+  const clean = normalizeSentenceKey(text);
+  if (!clean) return null;
+
+  const gtx = await fetchGtxTranslation(clean, 'en', externalSignal, 'sa');
+  if (isValidEnglishPivotText(gtx)) {
+    return gtx.trim();
+  }
+  if (externalSignal?.aborted) return null;
+
+  const mm = await fetchMyMemoryTranslation(clean, 'en', externalSignal, 'sa');
+  if (isValidEnglishPivotText(mm)) {
+    return mm.trim();
+  }
+  return null;
+}
+
+async function fetchSanskritPivotTranslation(
+  text: string,
+  targetLang: TargetLangCode,
+  externalSignal?: AbortSignal,
+  singleWord = false
+): Promise<string | null> {
+  const clean = normalizeSentenceKey(text);
+  if (!clean || targetLang === 'sa') return null;
+
+  const enPivot = await fetchSanskritToEnglishPivot(clean, externalSignal);
+  if (!enPivot || externalSignal?.aborted) return null;
+  const cleanEn = singleWord ? enPivot.replace(/[।.,!?;:]+$/g, '').trim() : enPivot.trim();
+  if (!cleanEn) return null;
+
+  if (singleWord) {
+    const wordTr = await fetchWordDictionaryMeaning(cleanEn, targetLang, externalSignal, 'en');
+    if (isValidTargetText(wordTr, targetLang, clean, 'sa')) {
+      return wordTr.trim();
+    }
+    return null;
+  }
+
+  const finalTr = await fetchDirectTranslationReliable(cleanEn, targetLang, externalSignal, 'en');
+  if (isValidTargetText(finalTr, targetLang, clean, 'sa')) {
+    return finalTr.trim();
+  }
+  return null;
+}
+
+async function fetchSingleTranslationReliable(
+  text: string,
+  targetLang: TargetLangCode,
+  externalSignal?: AbortSignal,
+  sourceLang: SourceLangCode = 'en'
+): Promise<string | null> {
+  const clean = normalizeSentenceKey(text);
+  if (!clean) return null;
+  if ((sourceLang as string) === (targetLang as string)) return clean;
+
+  // Direct sa -> hi on public translators frequently echoes Sanskrit or gives poor literal output.
+  // Pivoting sa -> en -> targetLang yields much more accurate natural meanings.
+  if (sourceLang === 'sa') {
+    const pivoted = await fetchSanskritPivotTranslation(clean, targetLang, externalSignal, false);
+    if (pivoted) return pivoted;
+    if (externalSignal?.aborted) return null;
+  }
+
+  return fetchDirectTranslationReliable(clean, targetLang, externalSignal, sourceLang);
 }
 
 async function fetchWordDictionaryMeaning(
@@ -449,6 +562,11 @@ async function fetchWordDictionaryMeaning(
   sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
   if ((sourceLang as string) === (targetLang as string)) return word;
+  if (sourceLang === 'sa') {
+    const pivoted = await fetchSanskritPivotTranslation(word, targetLang, externalSignal, true);
+    if (pivoted) return pivoted;
+    if (externalSignal?.aborted) return null;
+  }
   if (Date.now() >= gtxCooldownUntil) {
     try {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
@@ -582,9 +700,11 @@ export async function translateWordsOnline(
   }
 
   try {
-    // Try Google GTX newline batch first when not rate-limited
+    // For Sanskrit -> non-English, skip direct batch so each word uses the 2-step sa -> en -> targetLang pivot
     const remaining: string[] = [];
-    if (Date.now() >= gtxCooldownUntil) {
+    const allowDirectWordBatch =
+      Date.now() >= gtxCooldownUntil && sourceLang !== 'sa';
+    if (allowDirectWordBatch) {
       const batchSize = 12;
       for (let i = 0; i < missing.length; i += batchSize) {
         if (externalSignal?.aborted) break;
@@ -669,7 +789,7 @@ export async function translateSentencesOnline(
       continue;
     }
     const cached = cache.get(clean);
-    if (cached && isValidTargetText(cached, targetLang, clean)) {
+    if (cached && isValidTargetText(cached, targetLang, clean, sourceLang)) {
       result[clean] = cached;
     } else if (!missing.includes(clean)) {
       missing.push(clean);
@@ -684,8 +804,12 @@ export async function translateSentencesOnline(
   try {
     const remaining: string[] = [];
 
+    // For Sanskrit -> non-English, skip direct batch and use the reliable 2-step sa -> en -> targetLang pivot
+    const allowDirectGtxBatch =
+      Date.now() >= gtxCooldownUntil && sourceLang !== 'sa';
+
     // Fast path: Google GTX batch (only if not in 429 cooldown)
-    if (Date.now() >= gtxCooldownUntil) {
+    if (allowDirectGtxBatch) {
       const batchSize = 6;
       for (let i = 0; i < missing.length; i += batchSize) {
         if (externalSignal?.aborted) break;
@@ -704,7 +828,7 @@ export async function translateSentencesOnline(
           if (lines.length === batch.length) {
             batch.forEach((src, idx) => {
               const tr = lines[idx];
-              if (isValidTargetText(tr, targetLang, src)) {
+              if (isValidTargetText(tr, targetLang, src, sourceLang)) {
                 cache.set(src, tr);
                 result[src] = tr;
               } else {
@@ -720,7 +844,7 @@ export async function translateSentencesOnline(
       remaining.push(...missing);
     }
 
-    // Reliable fallback: per-sentence MyMemory API (concurrency 3) with zero newline corruption
+    // Reliable fallback (and primary path for sa -> non-English pivot): concurrency 3
     const concurrency = 3;
     for (let i = 0; i < remaining.length; i += concurrency) {
       if (externalSignal?.aborted) break;
@@ -737,7 +861,7 @@ export async function translateSentencesOnline(
         }))
       );
       for (const { src, translated } of settled) {
-        if (isValidTargetText(translated, targetLang, src)) {
+        if (isValidTargetText(translated, targetLang, src, sourceLang)) {
           cache.set(src, translated.trim());
           result[src] = translated.trim();
         }

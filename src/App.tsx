@@ -17,6 +17,7 @@ import {
   WORLD_LANGUAGES,
 } from './engine/languages';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { detectScriptOverride } from './engine/sourceDetect';
 import { UI_LANG_OPTIONS, UiLang, useUiLang } from './engine/uiLang';
 
 type ActiveTab = 'scan' | 'read' | 'library';
@@ -142,9 +143,11 @@ export default function App() {
   };
 
   const handleOpenSavedChapter = (chap: SavedChapter) => {
+    const baseLang = chap.sourceLang || 'en';
+    const resolvedLang = detectScriptOverride(chap.rawText, baseLang) || baseLang;
     setCurrentTitle(chap.title);
     setCurrentText(chap.rawText);
-    setActiveSourceLang(chap.sourceLang || 'en');
+    setActiveSourceLang(resolvedLang);
     setSourceNotice(null);
     setCurrentSourceImage(null);
     setActiveBookRef(null);
@@ -155,11 +158,13 @@ export default function App() {
     const book = books.find((b) => b.id === bookId);
     const ch = book?.chapters.find((c) => c.id === chapterId);
     if (!book || !ch) return;
+    const baseLang = ch.sourceLang || 'en';
+    const resolvedLang = detectScriptOverride(ch.rawText, baseLang) || baseLang;
     setSelectedBookId(bookId);
     setActiveBookRef({ bookId, chapterId });
     setCurrentTitle(ch.title);
     setCurrentText(ch.rawText);
-    setActiveSourceLang(ch.sourceLang || 'en');
+    setActiveSourceLang(resolvedLang);
     setSourceNotice(null);
     setCurrentSourceImage(null);
     markLastOpenedChapter(bookId, chapterId);
