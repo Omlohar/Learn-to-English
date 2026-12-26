@@ -724,14 +724,14 @@ export function saveTargetLang(code: TargetLangCode): void {
 }
 
 export function loadSavedSourceLang(): SourceLangSelection {
-  if (typeof window === 'undefined') return 'auto';
+  if (typeof window === 'undefined') return 'en';
   try {
     const saved = localStorage.getItem(SOURCE_LANG_STORAGE_KEY);
     if (saved === 'auto' || isValidSourceLang(saved)) return saved;
   } catch {
     // ignore storage errors
   }
-  return 'auto';
+  return 'en';
 }
 
 export function saveSourceLang(code: SourceLangSelection): void {

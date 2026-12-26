@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BookRecord } from '../engine/booksDb';
 import { SourceLangCode, isValidSourceLang } from '../engine/languages';
 
 export interface SavedChapter {
@@ -24,6 +25,7 @@ export interface LibraryBackupPayload {
   exportedAt: string;
   chapters: SavedChapter[];
   savedWords: SavedWord[];
+  books?: BookRecord[];
 }
 
 export interface ImportLibraryResult {
@@ -81,11 +83,16 @@ export function useLocalLibrary() {
     }
   });
 
+  const chaptersRef = useRef<SavedChapter[]>(chapters);
+  const savedWordsRef = useRef<SavedWord[]>(savedWords);
+
   useEffect(() => {
+    chaptersRef.current = chapters;
     safeSaveArray(CHAPTERS_KEY, chapters);
   }, [chapters]);
 
   useEffect(() => {
+    savedWordsRef.current = savedWords;
     safeSaveArray(WORDS_KEY, savedWords);
   }, [savedWords]);
 
@@ -175,13 +182,14 @@ export function useLocalLibrary() {
     const obj = parsed as Partial<LibraryBackupPayload>;
     const incomingChapters = Array.isArray(obj.chapters) ? obj.chapters : [];
     const incomingWords = Array.isArray(obj.savedWords) ? obj.savedWords : [];
+    const incomingBooks = Array.isArray(obj.books) ? obj.books : [];
 
-    if (incomingChapters.length === 0 && incomingWords.length === 0) {
+    if (incomingChapters.length === 0 && incomingWords.length === 0 && incomingBooks.length === 0) {
       return {
         ok: false,
         addedChapters: 0,
         addedWords: 0,
-        messageHi: 'इस बैकअप फ़ाइल में कोई पाठ या शब्द नहीं मिला।',
+        messageHi: 'इस बैकअप फ़ाइल में कोई किताब, पाठ या शब्द नहीं मिला।',
       };
     }
 
@@ -225,38 +233,42 @@ export function useLocalLibrary() {
         sourceLang: isValidSourceLang(w.sourceLang) ? w.sourceLang : 'en',
       }));
 
-    let addedChapters = 0;
-    let addedWords = 0;
+    const prevChapters = chaptersRef.current;
+    const existingIds = new Set(prevChapters.map((c) => c.id));
+    const existingBody = new Set(
+      prevChapters.map((c) => `${c.sourceLang || 'en'}::${c.rawText.trim().slice(0, 120)}`)
+    );
+    const freshChapters: SavedChapter[] = [];
+    for (const c of cleanChapters) {
+      const sig = `${c.sourceLang || 'en'}::${c.rawText.trim().slice(0, 120)}`;
+      if (existingIds.has(c.id) || existingBody.has(sig)) continue;
+      existingIds.add(c.id);
+      existingBody.add(sig);
+      freshChapters.push(c);
+    }
+    if (freshChapters.length > 0) {
+      const nextChapters = [...freshChapters, ...prevChapters].slice(0, MAX_SAVED_CHAPTERS);
+      chaptersRef.current = nextChapters;
+      setChapters(nextChapters);
+    }
 
-    setChapters((prev) => {
-      const existingIds = new Set(prev.map((c) => c.id));
-      const existingBody = new Set(
-        prev.map((c) => `${c.sourceLang || 'en'}::${c.rawText.trim().slice(0, 120)}`)
-      );
-      const fresh: SavedChapter[] = [];
-      for (const c of cleanChapters) {
-        const sig = `${c.sourceLang || 'en'}::${c.rawText.trim().slice(0, 120)}`;
-        if (existingIds.has(c.id) || existingBody.has(sig)) continue;
-        existingIds.add(c.id);
-        existingBody.add(sig);
-        fresh.push(c);
-      }
-      addedChapters = fresh.length;
-      return [...fresh, ...prev].slice(0, MAX_SAVED_CHAPTERS);
-    });
+    const prevWords = savedWordsRef.current;
+    const existingKeys = new Set(prevWords.map((w) => makeWordKey(w.word, w.sourceLang)));
+    const freshWords: SavedWord[] = [];
+    for (const w of cleanWords) {
+      const k = makeWordKey(w.word, w.sourceLang);
+      if (existingKeys.has(k)) continue;
+      existingKeys.add(k);
+      freshWords.push(w);
+    }
+    if (freshWords.length > 0) {
+      const nextWords = [...freshWords, ...prevWords].slice(0, MAX_SAVED_WORDS);
+      savedWordsRef.current = nextWords;
+      setSavedWords(nextWords);
+    }
 
-    setSavedWords((prev) => {
-      const existingKeys = new Set(prev.map((w) => makeWordKey(w.word, w.sourceLang)));
-      const fresh: SavedWord[] = [];
-      for (const w of cleanWords) {
-        const k = makeWordKey(w.word, w.sourceLang);
-        if (existingKeys.has(k)) continue;
-        existingKeys.add(k);
-        fresh.push(w);
-      }
-      addedWords = fresh.length;
-      return [...fresh, ...prev].slice(0, MAX_SAVED_WORDS);
-    });
+    const addedChapters = freshChapters.length;
+    const addedWords = freshWords.length;
 
     return {
       ok: true,

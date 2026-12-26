@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Camera, Globe, Library, WifiOff } from 'lucide-react';
+import { BookOpen, Camera, Globe, Library, Moon, Sun, WifiOff } from 'lucide-react';
 import { CameraCaptureModal } from './components/CameraCaptureModal';
-import { ChapterReader } from './components/ChapterReader';
+import { ChapterReader, ReaderBookContext } from './components/ChapterReader';
 import { LibraryAndVocab } from './components/LibraryAndVocab';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PhotoScannerWorkspace } from './components/PhotoScannerWorkspace';
 import { SAMPLE_CHAPTERS } from './data/samples';
-import { SavedChapter, useLocalLibrary } from './hooks/useLocalLibrary';
+import { useBooksLibrary } from './hooks/useBooksLibrary';
+import { LibraryBackupPayload, SavedChapter, useLocalLibrary } from './hooks/useLocalLibrary';
 import {
   INDIAN_LANGUAGES,
   SOURCE_LANGUAGES,
@@ -14,15 +15,12 @@ import {
   SourceLangSelection,
   TargetLangCode,
   WORLD_LANGUAGES,
-  loadSavedSourceLang,
-  loadSavedTargetLang,
-  saveSourceLang,
-  saveTargetLang,
 } from './engine/languages';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 
 type ActiveTab = 'scan' | 'read' | 'library';
 type ConnectionMode = 'auto' | 'online' | 'offline';
+type AppTheme = 'light' | 'dark';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('scan');
@@ -39,10 +37,32 @@ export default function App() {
     return 'auto';
   });
 
-  const [targetLang, setTargetLang] = useState<TargetLangCode>(() => loadSavedTargetLang());
-  const [sourceSelection, setSourceSelection] = useState<SourceLangSelection>(() =>
-    loadSavedSourceLang()
-  );
+  const [theme, setTheme] = useState<AppTheme>(() => {
+    try {
+      const saved = localStorage.getItem('padhoguide_theme_v1');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'light';
+  });
+
+  useEffect(() => {
+    const isDark = theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+      meta.setAttribute('content', isDark ? '#0f172a' : '#1D4ED8');
+    }
+    try {
+      localStorage.setItem('padhoguide_theme_v1', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  const [targetLang, setTargetLang] = useState<TargetLangCode>('hi');
+  const [sourceSelection, setSourceSelection] = useState<SourceLangSelection>('en');
   const [activeSourceLang, setActiveSourceLang] = useState<SourceLangCode>('en');
   const [sourceNotice, setSourceNotice] = useState<string | null>(null);
 
@@ -54,17 +74,14 @@ export default function App() {
     }
   }, [connectionMode]);
 
-  useEffect(() => {
-    saveTargetLang(targetLang);
-  }, [targetLang]);
-
-  useEffect(() => {
-    saveSourceLang(sourceSelection);
-  }, [sourceSelection]);
-
   const [currentTitle, setCurrentTitle] = useState<string>(SAMPLE_CHAPTERS[0].titleHi);
   const [currentText, setCurrentText] = useState<string>(SAMPLE_CHAPTERS[0].text);
   const [currentSourceImage, setCurrentSourceImage] = useState<string | null>(null);
+  const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
+  const [activeBookRef, setActiveBookRef] = useState<{
+    bookId: string;
+    chapterId: string;
+  } | null>(null);
 
   const isOnline = useOnlineStatus();
   const effectiveOnline =
@@ -80,6 +97,21 @@ export default function App() {
     exportLibraryData,
     importLibraryData,
   } = useLocalLibrary();
+
+  const {
+    books,
+    booksLoaded,
+    createBook,
+    updateBookMeta,
+    deleteBook,
+    addChaptersToBook,
+    updateBookChapter,
+    deleteBookChapter,
+    moveBookChapter,
+    markLastOpenedChapter,
+    toggleBookChapterCompleted,
+    importBooksList,
+  } = useBooksLibrary();
 
   const primarySourceLangs = SOURCE_LANGUAGES.filter((l) => l.category === 'core');
   const worldSourceLangs = SOURCE_LANGUAGES.filter((l) => l.category === 'world');
@@ -100,6 +132,7 @@ export default function App() {
     setActiveSourceLang(resolvedSource);
     setSourceNotice(noticeHi || null);
     setCurrentSourceImage(source === 'camera' || source === 'upload' ? selectedImage : null);
+    setActiveBookRef(null);
     if (source === 'camera' || source === 'upload') {
       saveChapter({ title, rawText, source, sourceLang: resolvedSource });
     }
@@ -112,84 +145,195 @@ export default function App() {
     setActiveSourceLang(chap.sourceLang || 'en');
     setSourceNotice(null);
     setCurrentSourceImage(null);
+    setActiveBookRef(null);
     setActiveTab('read');
+  };
+
+  const handleOpenBookChapter = (bookId: string, chapterId: string) => {
+    const book = books.find((b) => b.id === bookId);
+    const ch = book?.chapters.find((c) => c.id === chapterId);
+    if (!book || !ch) return;
+    setSelectedBookId(bookId);
+    setActiveBookRef({ bookId, chapterId });
+    setCurrentTitle(ch.title);
+    setCurrentText(ch.rawText);
+    setActiveSourceLang(ch.sourceLang || 'en');
+    setSourceNotice(null);
+    setCurrentSourceImage(null);
+    markLastOpenedChapter(bookId, chapterId);
+    setActiveTab('read');
+  };
+
+  const activeBookObj = activeBookRef
+    ? books.find((b) => b.id === activeBookRef.bookId) || null
+    : null;
+  const activeBookChapterIdx =
+    activeBookObj && activeBookRef
+      ? activeBookObj.chapters.findIndex((c) => c.id === activeBookRef.chapterId)
+      : -1;
+  const activeBookChapter =
+    activeBookObj && activeBookChapterIdx >= 0
+      ? activeBookObj.chapters[activeBookChapterIdx]
+      : null;
+
+  const readerBookContext: ReaderBookContext | undefined =
+    activeBookObj && activeBookChapter && activeBookChapterIdx >= 0
+      ? {
+          bookTitle: activeBookObj.title,
+          chapterIndex: activeBookChapterIdx,
+          totalChapters: activeBookObj.chapters.length,
+          isCompleted: activeBookChapter.completed,
+          hasPrev: activeBookChapterIdx > 0,
+          hasNext: activeBookChapterIdx < activeBookObj.chapters.length - 1,
+          onPrev: () => {
+            const prevCh = activeBookObj.chapters[activeBookChapterIdx - 1];
+            if (prevCh) handleOpenBookChapter(activeBookObj.id, prevCh.id);
+          },
+          onNext: () => {
+            const nextCh = activeBookObj.chapters[activeBookChapterIdx + 1];
+            if (nextCh) handleOpenBookChapter(activeBookObj.id, nextCh.id);
+          },
+          onToggleComplete: () => toggleBookChapterCompleted(activeBookObj.id, activeBookChapter.id),
+          onBackToBook: () => {
+            setSelectedBookId(activeBookObj.id);
+            setActiveTab('library');
+          },
+        }
+      : undefined;
+
+  const handleExportFullBackup = (): LibraryBackupPayload => ({
+    ...exportLibraryData(),
+    books,
+  });
+
+  const handleImportFullBackup = (rawJson: string) => {
+    const res = importLibraryData(rawJson);
+    let addedBooksCount = 0;
+    try {
+      const parsed = JSON.parse(rawJson) as Partial<LibraryBackupPayload>;
+      if (Array.isArray(parsed.books) && parsed.books.length > 0) {
+        addedBooksCount = importBooksList(parsed.books).addedBooks;
+      }
+    } catch {
+      // handled by importLibraryData
+    }
+    if (res.ok && addedBooksCount > 0) {
+      return {
+        ...res,
+        messageHi: `बैकअप जुड़ गया: ${addedBooksCount} नई किताबें, ${res.addedChapters} नए पाठ और ${res.addedWords} नए शब्द जोड़े गए।`,
+      };
+    }
+    return res;
   };
 
   return (
     <div className="min-h-[100dvh] w-full bg-slate-200/90 sm:bg-slate-50 flex items-center justify-center sm:items-stretch sm:justify-stretch p-1.5 sm:p-0">
       {/* 4-Sided Mobile Frame on Phone (<640px); Edge-to-Edge Full App on Tablet & Laptop */}
       <div className="relative flex h-[calc(100dvh-12px)] sm:h-[100dvh] w-full max-w-[440px] sm:max-w-none flex-col overflow-hidden rounded-[26px] sm:rounded-none border-[5px] sm:border-0 border-slate-900 bg-slate-50 shadow-2xl sm:shadow-none ring-1 sm:ring-0 ring-slate-950/20">
-        {/* Top Bar */}
+        {/* Compact Top Bar */}
         <header className="shrink-0 border-b border-slate-200 bg-white">
-          <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-6 py-2.5 sm:py-3 min-w-0">
+          <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-1.5 px-2.5 sm:px-5 py-1.5 sm:py-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setActiveTab('scan')}
-              className="font-display text-[15px] sm:text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left"
+              className="font-display text-[15px] sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left"
             >
               PadhoGuide
             </button>
 
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+                aria-label={theme === 'dark' ? 'लाइट मोड चालू करें' : 'डार्क मोड चालू करें'}
+                title={theme === 'dark' ? 'लाइट मोड' : 'डार्क मोड'}
+                className="inline-flex h-[32px] w-[32px] sm:h-[36px] sm:w-[36px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 shrink-0"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="h-4 w-4 text-amber-700" />
+                ) : (
+                  <Moon className="h-4 w-4 text-indigo-700" />
+                )}
+              </button>
               <PWAInstallButton />
               <button
                 type="button"
                 onClick={() => setCameraOpen(true)}
-                className="inline-flex min-h-[34px] sm:min-h-[38px] items-center gap-1 rounded-xl bg-blue-700 px-2.5 sm:px-3.5 py-1 text-[11px] sm:text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[32px] sm:min-h-[36px] items-center gap-1 rounded-lg bg-blue-700 px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
-                <Camera className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                <Camera className="h-3.5 w-3.5 shrink-0" />
                 फ़ोटो
               </button>
             </div>
           </div>
         </header>
 
-        {/* Scrollable App Viewport */}
-        <main className="flex-1 overflow-y-auto overflow-x-hidden px-2.5 sm:px-6 py-2.5 sm:py-4">
-          <div className="mx-auto w-full max-w-6xl min-w-0">
-            {/* Auto / Online / Offline Quick Toggle + Source & Target Language Selector Strip */}
-            <div className="mb-2.5 flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 rounded-xl border border-slate-200 bg-white p-2 sm:px-3.5 sm:py-1.5 w-full min-w-0">
-              <div className="flex items-center justify-between gap-2 w-full sm:w-auto min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  {effectiveOnline ? (
-                    <Globe className="h-3.5 w-3.5 shrink-0 text-blue-700" />
-                  ) : (
-                    <WifiOff className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
-                  )}
-                  <span className="truncate text-[11px] sm:text-xs font-semibold text-slate-800">
-                    {connectionMode === 'offline'
-                      ? 'ऑफ़लाइन मोड'
-                      : isOnline
-                        ? 'ऑनलाइन सक्रिय'
-                        : 'नेट बंद — ऑफ़लाइन चालू'}
-                  </span>
-                </div>
+        {/* Main Viewport — zero outer scroll on scan & library; smooth vertical reading on read */}
+        <main
+          className={`flex-1 min-h-0 overflow-x-hidden px-2 sm:px-5 py-1.5 sm:py-3 ${
+            activeTab === 'read' ? 'overflow-y-auto' : 'overflow-hidden flex flex-col'
+          }`}
+        >
+          <div
+            className={`mx-auto w-full max-w-6xl min-w-0 ${
+              activeTab === 'read' ? '' : 'flex flex-1 min-h-0 flex-col gap-1.5 sm:gap-2.5'
+            }`}
+          >
+            {/* Single-Row Compact Language & Connection Mode Bar */}
+            <div
+              className={`${
+                activeTab === 'read' ? 'mb-2' : 'shrink-0'
+              } flex items-center gap-1 sm:gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1 sm:px-3 sm:py-1.5 w-full min-w-0`}
+            >
+              {/* Mobile 1-tap Mode Pill (cycles ऑटो -> ऑनलाइन -> ऑफ़लाइन) */}
+              <button
+                type="button"
+                onClick={() =>
+                  setConnectionMode((m) =>
+                    m === 'auto' ? 'online' : m === 'online' ? 'offline' : 'auto'
+                  )
+                }
+                aria-label="इंटरनेट मोड बदलें"
+                title="ऑटो / ऑनलाइन / ऑफ़लाइन बदलें"
+                className={`sm:hidden inline-flex h-7 items-center gap-1 rounded-lg border px-1.5 text-[10px] font-bold shrink-0 whitespace-nowrap ${
+                  effectiveOnline
+                    ? 'border-blue-200 bg-blue-50 text-blue-800'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                }`}
+              >
+                {effectiveOnline ? (
+                  <Globe className="h-3 w-3 shrink-0" />
+                ) : (
+                  <WifiOff className="h-3 w-3 shrink-0" />
+                )}
+                {connectionMode === 'offline'
+                  ? 'ऑफ़'
+                  : connectionMode === 'online'
+                    ? 'ऑन'
+                    : isOnline
+                      ? 'ऑटो'
+                      : 'ऑफ़'}
+              </button>
 
-                <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-slate-100 p-0.5 shrink-0 sm:hidden">
-                  {[
-                    { id: 'auto' as ConnectionMode, label: 'ऑटो' },
-                    { id: 'online' as ConnectionMode, label: 'ऑनलाइन' },
-                    { id: 'offline' as ConnectionMode, label: 'ऑफ़लाइन' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setConnectionMode(opt.id)}
-                      className={`rounded-md px-1.5 py-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
-                        connectionMode === opt.id
-                          ? 'bg-white text-blue-800 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+              {/* Desktop Mode Label */}
+              <div className="hidden sm:flex items-center gap-1.5 min-w-0">
+                {effectiveOnline ? (
+                  <Globe className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+                ) : (
+                  <WifiOff className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                )}
+                <span className="truncate text-xs font-semibold text-slate-800">
+                  {connectionMode === 'offline'
+                    ? 'ऑफ़लाइन मोड'
+                    : isOnline
+                      ? 'ऑनलाइन सक्रिय'
+                      : 'नेट बंद — ऑफ़लाइन चालू'}
+                </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto sm:flex sm:items-center sm:ml-auto min-w-0">
+              <div className="grid grid-cols-2 gap-1 flex-1 min-w-0 sm:flex sm:flex-none sm:items-center sm:ml-auto sm:gap-2">
                 <label className="flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-slate-600 min-w-0">
-                  <span className="whitespace-nowrap shrink-0">पाठ:</span>
+                  <span className="hidden sm:inline whitespace-nowrap shrink-0">पाठ:</span>
                   <select
                     aria-label="फ़ोटो या पाठ की भाषा चुनें"
                     value={sourceSelection}
@@ -203,7 +347,7 @@ export default function App() {
                     }}
                     className="h-7 w-full min-w-0 sm:w-auto sm:max-w-[155px] rounded-lg border border-blue-200 bg-blue-50/70 px-1.5 sm:px-2 text-[10px] sm:text-xs font-semibold text-blue-900 focus:border-blue-700 focus:bg-white focus:outline-none"
                   >
-                    <option value="auto">ऑटो पहचान (Auto)</option>
+                    <option value="auto">पाठ: ऑटो</option>
                     <optgroup label={`मुख्य (${primarySourceLangs.length})`}>
                       {primarySourceLangs.map((lang) => (
                         <option key={lang.code} value={lang.code}>
@@ -222,7 +366,7 @@ export default function App() {
                 </label>
 
                 <label className="flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-slate-600 min-w-0">
-                  <span className="whitespace-nowrap shrink-0">अर्थ:</span>
+                  <span className="hidden sm:inline whitespace-nowrap shrink-0">अर्थ:</span>
                   <select
                     aria-label="अर्थ की भाषा चुनें"
                     value={targetLang}
@@ -285,11 +429,15 @@ export default function App() {
                 onSelectSourceLang={(lang) => setSourceSelection(lang)}
                 preferOnline={effectiveOnline}
                 onChapterReady={handleChapterReady}
+                onOpenBooks={() => setActiveTab('library')}
               />
             )}
 
             {activeTab === 'read' && (
               <ChapterReader
+                key={
+                  activeBookRef ? `${activeBookRef.bookId}:${activeBookRef.chapterId}` : 'single'
+                }
                 title={currentTitle}
                 rawText={currentText}
                 sourceImage={currentSourceImage}
@@ -297,13 +445,25 @@ export default function App() {
                 targetLang={targetLang}
                 sourceLang={activeSourceLang}
                 sourceNotice={sourceNotice}
+                bookContext={readerBookContext}
                 onChangeSourceLang={(lang) => {
                   setActiveSourceLang(lang);
                   setSourceNotice(null);
+                  if (activeBookRef) {
+                    updateBookChapter(activeBookRef.bookId, activeBookRef.chapterId, {
+                      sourceLang: lang,
+                    });
+                  }
                 }}
                 onUpdateText={(t, txt) => {
                   setCurrentTitle(t);
                   setCurrentText(txt);
+                  if (activeBookRef) {
+                    updateBookChapter(activeBookRef.bookId, activeBookRef.chapterId, {
+                      title: t,
+                      rawText: txt,
+                    });
+                  }
                 }}
                 onSaveChapter={(t, txt) =>
                   saveChapter({ title: t, rawText: txt, source: 'text', sourceLang: activeSourceLang })
@@ -318,52 +478,77 @@ export default function App() {
               <LibraryAndVocab
                 chapters={chapters}
                 savedWords={savedWords}
+                books={books}
+                booksLoaded={booksLoaded}
+                selectedBookId={selectedBookId}
+                onSelectBookId={setSelectedBookId}
+                onCreateBook={createBook}
+                onUpdateBookMeta={updateBookMeta}
+                onDeleteBook={(bookId) => {
+                  deleteBook(bookId);
+                  if (activeBookRef?.bookId === bookId) setActiveBookRef(null);
+                  if (selectedBookId === bookId) setSelectedBookId(null);
+                }}
+                onAddChaptersToBook={addChaptersToBook}
+                onUpdateBookChapter={updateBookChapter}
+                onDeleteBookChapter={(bookId, chapterId) => {
+                  deleteBookChapter(bookId, chapterId);
+                  if (
+                    activeBookRef?.bookId === bookId &&
+                    activeBookRef.chapterId === chapterId
+                  ) {
+                    setActiveBookRef(null);
+                  }
+                }}
+                onMoveBookChapter={moveBookChapter}
+                onToggleBookChapterCompleted={toggleBookChapterCompleted}
+                onOpenBookChapter={handleOpenBookChapter}
                 preferOnline={effectiveOnline}
                 targetLang={targetLang}
                 onOpenChapter={handleOpenSavedChapter}
                 onDeleteChapter={deleteChapter}
                 onRemoveWord={(item) => toggleSaveWord(item)}
-                onExportBackup={exportLibraryData}
-                onImportBackup={importLibraryData}
+                onExportBackup={handleExportFullBackup}
+                onImportBackup={handleImportFullBackup}
               />
             )}
           </div>
         </main>
 
-        {/* Docked Bottom Navigation Bar */}
+        {/* Compact Docked Bottom Navigation Bar */}
         <nav className="shrink-0 border-t border-slate-200 bg-white">
           <div className="mx-auto grid w-full max-w-6xl grid-cols-3">
             <button
               type="button"
               onClick={() => setActiveTab('scan')}
-              className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] sm:text-xs font-medium transition-colors ${
-                activeTab === 'scan' ? 'text-blue-700 font-semibold' : 'text-slate-600'
+              className={`flex min-h-[48px] sm:min-h-[52px] flex-col items-center justify-center gap-0.5 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
+                activeTab === 'scan' ? 'text-blue-700 font-bold' : 'text-slate-600'
               }`}
             >
-              <Camera className="h-5 w-5" />
-              <span className="whitespace-nowrap">फ़ोटो / स्कैन</span>
+              <Camera className="h-[18px] w-[18px]" />
+              <span className="whitespace-nowrap">स्कैन</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('read')}
-              className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] sm:text-xs font-medium transition-colors ${
-                activeTab === 'read' ? 'text-blue-700 font-semibold' : 'text-slate-600'
+              className={`flex min-h-[48px] sm:min-h-[52px] flex-col items-center justify-center gap-0.5 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
+                activeTab === 'read' ? 'text-blue-700 font-bold' : 'text-slate-600'
               }`}
             >
-              <BookOpen className="h-5 w-5" />
-              <span className="whitespace-nowrap">पढ़ें और सुनें</span>
+              <BookOpen className="h-[18px] w-[18px]" />
+              <span className="whitespace-nowrap">पढ़ें</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('library')}
-              className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 py-1.5 text-[11px] sm:text-xs font-medium transition-colors ${
-                activeTab === 'library' ? 'text-blue-700 font-semibold' : 'text-slate-600'
+              className={`flex min-h-[48px] sm:min-h-[52px] flex-col items-center justify-center gap-0.5 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
+                activeTab === 'library' ? 'text-blue-700 font-bold' : 'text-slate-600'
               }`}
             >
-              <Library className="h-5 w-5" />
-              <span className="whitespace-nowrap">मेरे पाठ</span>
+              <Library className="h-[18px] w-[18px]" />
+              <span className="whitespace-nowrap">किताबें</span>
             </button>
           </div>
         </nav>

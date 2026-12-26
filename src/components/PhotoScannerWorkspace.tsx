@@ -49,6 +49,7 @@ interface PhotoScannerWorkspaceProps {
   sourceSelection?: SourceLangSelection;
   onSelectSourceLang?: (lang: SourceLangSelection) => void;
   preferOnline?: boolean;
+  onOpenBooks?: () => void;
 }
 
 const QUICK_RETRY_LANGS: Array<{ code: SourceLangCode; label: string }> = [
@@ -99,6 +100,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   sourceSelection = 'auto',
   onSelectSourceLang,
   preferOnline = false,
+  onOpenBooks,
 }) => {
   const langInfo = getTargetLanguage(targetLang);
   const srcSelectionLabel =
@@ -588,79 +590,73 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   };
 
   return (
-    <div className="space-y-3">
-      {/* Compact Action Card */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-3.5">
-        <p className="text-[11px] font-semibold text-emerald-700">
-          29 भाषाएँ · संस्कृत व ऑटो-डिटेक्ट · बिना API खर्च
-        </p>
-        <h1 className="font-display mt-0.5 text-base font-bold text-slate-900">
-          किसी भी भाषा की फ़ोटो लें, तुरंत पढ़ना व {langInfo.labelHi} अर्थ देखें
-        </h1>
-        {sourceSelection !== 'en' && (
-          <p className="mt-1 text-[10px] text-slate-500">
-            पाठ मोड: <strong className="text-blue-800">{srcSelectionLabel}</strong>
-            {sourceSelection === 'auto'
-              ? ' — फ़ोटो की भाषा अपने आप पहचानी जाएगी।'
-              : ' — गैर-इंग्लिश फ़ोटो के लिए पहली बार नेट से छोटा OCR पैक डाउनलोड होगा।'}
-          </p>
-        )}
-
-        <div className="mt-3 grid grid-cols-2 gap-2">
+    <div className="flex h-full min-h-0 flex-col gap-1.5 sm:gap-2 overflow-hidden">
+      {/* Compact Icon-First Action Bar (Zero Scroll) */}
+      <section className="shrink-0 rounded-2xl border border-slate-200 bg-white p-2 sm:p-2.5 space-y-1.5">
+        <div className="grid grid-cols-4 gap-1.5">
           <button
             type="button"
             onClick={onOpenCamera}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-blue-700 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
+            className="flex min-h-[52px] sm:min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl bg-blue-700 px-1 py-1.5 text-[10px] sm:text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap"
           >
-            <Camera className="h-4 w-4 shrink-0" />
-            फ़ोटो खींचें
+            <Camera className="h-[18px] w-[18px] shrink-0" />
+            कैमरा
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+            className="flex min-h-[52px] sm:min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl border border-slate-300 bg-white px-1 py-1.5 text-[10px] sm:text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
           >
-            <Upload className="h-4 w-4 shrink-0" />
-            गैलरी से चुनें
+            <Upload className="h-[18px] w-[18px] shrink-0 text-slate-700" />
+            गैलरी
           </button>
-        </div>
-
-        <div className="mt-2 grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => void handleSharePhotoToLens()}
             title="चुनी हुई फ़ोटो को शेयर शीट के ज़रिए असली Google Lens ऐप में भेजें"
-            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
+            className="flex min-h-[52px] sm:min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl border border-indigo-200 bg-indigo-50/80 px-1 py-1.5 text-[10px] sm:text-xs font-semibold text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
           >
-            <Share2 className="h-3.5 w-3.5 shrink-0" />
-            Lens में भेजें
+            <Share2 className="h-[18px] w-[18px] shrink-0 text-indigo-700" />
+            Lens
           </button>
           <button
             type="button"
             onClick={() => void handleClipboardPasteRead(true)}
             disabled={isDetectingText}
-            className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
+            className="flex min-h-[52px] sm:min-h-[56px] flex-col items-center justify-center gap-0.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-1 py-1.5 text-[10px] sm:text-xs font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
           >
-            <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
-            पेस्ट करके पढ़ें
+            <ClipboardPaste className="h-[18px] w-[18px] shrink-0 text-emerald-700" />
+            पेस्ट
           </button>
         </div>
 
+        <div className="flex items-center gap-1.5 min-w-0">
+          {onOpenBooks && (
+            <button
+              type="button"
+              onClick={onOpenBooks}
+              className="inline-flex min-h-[34px] flex-1 min-w-0 items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] sm:text-xs font-bold text-blue-900 hover:bg-blue-100"
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-700" />
+              <span className="truncate">मेरी किताबें व इंडेक्स</span>
+            </button>
+          )}
+          <label className="inline-flex h-[34px] shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 text-[10px] font-semibold text-slate-700 select-none whitespace-nowrap">
+            <input
+              type="checkbox"
+              checked={autoScanOnPhoto}
+              onChange={(e) => setAutoScanOnPhoto(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+            />
+            ऑटो स्कैन
+          </label>
+        </div>
+
         {shareHint && (
-          <p className="mt-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] leading-relaxed text-indigo-950">
+          <p className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-2 py-1 text-[10px] leading-snug text-indigo-950 break-words">
             {shareHint}
           </p>
         )}
-
-        <label className="mt-2.5 inline-flex cursor-pointer items-center gap-2 text-xs text-slate-600 select-none">
-          <input
-            type="checkbox"
-            checked={autoScanOnPhoto}
-            onChange={(e) => setAutoScanOnPhoto(e.target.checked)}
-            className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
-          />
-          फ़ोटो लेते ही अपने आप स्कैन करें (क्रॉप के लिए बंद रखें)
-        </label>
 
         <input
           ref={fileInputRef}
@@ -671,42 +667,42 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         />
       </section>
 
-      {/* Segmented Mode Tabs inside Mobile App Frame */}
-      <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-200/80 p-1">
+      {/* Compact Segmented Sub-Tabs */}
+      <div className="shrink-0 grid grid-cols-3 gap-1 rounded-xl bg-slate-200/80 p-0.5">
         <button
           type="button"
           onClick={() => setSubTab('photo')}
-          className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+          className={`rounded-lg py-1.5 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
             subTab === 'photo' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
-          फ़ोटो स्कैन
+          फ़ोटो
         </button>
         <button
           type="button"
           onClick={() => setSubTab('samples')}
-          className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+          className={`rounded-lg py-1.5 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
             subTab === 'samples' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
-          सैंपल पाठ
+          सैंपल
         </button>
         <button
           type="button"
           onClick={() => setSubTab('paste')}
-          className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+          className={`rounded-lg py-1.5 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
             subTab === 'paste' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
-          टेक्स्ट लिखें
+          लिखें
         </button>
       </div>
 
-      {/* Tab 1: Photo Preview & OCR */}
+      {/* Tab 1: Photo Preview & OCR (fits cleanly inside remaining viewport) */}
       {subTab === 'photo' && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-3.5">
+        <section className="flex flex-1 min-h-0 flex-col rounded-2xl border border-slate-200 bg-white p-2.5 overflow-hidden">
           {selectedImage ? (
-            <div className="space-y-3">
+            <div className="flex flex-1 min-h-0 flex-col gap-2 overflow-y-auto overflow-x-hidden">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-700">
                   फ़ोटो प्रीव्यू {hasCrop ? '(क्रॉप सक्रिय)' : ''}
@@ -728,7 +724,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               </div>
 
               {/* WYSIWYG Preview with Touch/Mouse Drag-to-Crop Overlay */}
-              <div className="flex h-[220px] sm:h-[280px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-2">
+              <div className="flex flex-1 min-h-[120px] max-h-[260px] sm:max-h-[340px] items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-100 p-1.5">
                 <div
                   ref={cropBoxRef}
                   onPointerDown={handleCropPointerDown}
@@ -1108,21 +1104,24 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               )}
             </div>
           ) : (
-            <div className="flex min-h-[250px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/80 p-5 text-center">
-              <ImageIcon className="h-9 w-9 text-slate-400" />
-              <p className="mt-2.5 text-sm font-semibold text-slate-800">
+            <div className="flex flex-1 min-h-0 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/80 p-3 text-center">
+              <ImageIcon className="h-8 w-8 text-slate-400" />
+              <p className="mt-1.5 text-sm font-semibold text-slate-800">
                 अभी कोई फ़ोटो नहीं चुनी गई है
               </p>
-              <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                अच्छी रोशनी में किताब को सीधा रखकर फ़ोटो लें। टेढ़ी फ़ोटो या छाया आने पर &quot;क्रॉप&quot; व &quot;शैडो हटाएँ&quot; से तुरंत साफ़ स्कैन होगा।
+              <p className="mt-0.5 text-[11px] leading-snug text-slate-500 max-w-xs">
+                ऊपर <strong>कैमरा / गैलरी</strong> दबाएँ या <strong>मेरी किताबें</strong> में टेक्स्ट पेस्ट करें।
+              </p>
+              <p className="mt-1 text-[10px] text-emerald-700 font-semibold">
+                {langInfo.labelHi} अर्थ · {srcSelectionLabel}
               </p>
               <button
                 type="button"
                 onClick={() => handleTestSamplePhoto(SAMPLE_CHAPTERS[0])}
-                className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100"
+                className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100"
               >
-                <BookOpen className="h-4 w-4 text-blue-700" />
-                सैंपल पेज फ़ोटो से टेस्ट करें
+                <BookOpen className="h-3.5 w-3.5 text-blue-700" />
+                सैंपल फ़ोटो टेस्ट करें
               </button>
             </div>
           )}
@@ -1131,24 +1130,24 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
 
       {/* Tab 2: Sample Chapters */}
       {subTab === 'samples' && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 divide-y divide-slate-100">
+        <section className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden rounded-2xl border border-slate-200 bg-white p-2.5 divide-y divide-slate-100">
           {SAMPLE_CHAPTERS.map((sample) => (
             <div
               key={sample.id}
-              className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+              className="flex items-center justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
             >
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-slate-900">
                   {sample.titleHi}
                 </p>
-                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
                   {sample.title} · {sample.level}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => onChapterReady(sample.titleHi, sample.text, 'sample', 'en')}
-                className="inline-flex min-h-[38px] items-center rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 shrink-0"
+                className="inline-flex min-h-[34px] items-center rounded-lg bg-blue-700 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-800 shrink-0"
               >
                 पढ़ें
               </button>
@@ -1157,36 +1156,33 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         </section>
       )}
 
-      {/* Tab 3: Paste Paragraph */}
+      {/* Tab 3: Paste Paragraph (fills exact height so button is always visible) */}
       {subTab === 'paste' && (
         <form
           onSubmit={handleManualSubmit}
-          className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5"
+          className="flex flex-1 min-h-0 flex-col gap-1.5 rounded-2xl border border-slate-200 bg-white p-2.5 overflow-hidden"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="shrink-0 flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleClipboardPasteRead(false)}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+              className="inline-flex min-h-[32px] flex-1 min-w-0 items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
             >
               <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
-              कॉपी किया टेक्स्ट पेस्ट करें
+              <span className="truncate">क्लिपबोर्ड पेस्ट</span>
             </button>
             <button
               type="button"
               onClick={() => void handleSharePhotoToLens()}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100"
+              className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
             >
               <Share2 className="h-3 w-3 shrink-0" />
-              Lens में भेजें
+              Lens
             </button>
           </div>
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            कठिन या हाथ से लिखे पेज की फ़ोटो लेकर <strong>&quot;Lens में भेजें&quot;</strong> दबाएँ, Google Lens से टेक्स्ट कॉपी करें और ऊपर बटन से पेस्ट कर दें।
-          </p>
 
           {pasteHint && (
-            <p className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-950">
+            <p className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] leading-snug text-amber-950">
               {pasteHint}
             </p>
           )}
@@ -1196,7 +1192,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             value={manualTitle}
             onChange={(e) => setManualTitle(e.target.value)}
             placeholder="पाठ का नाम (वैकल्पिक)"
-            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+            className="shrink-0 w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
           />
 
           <textarea
@@ -1206,17 +1202,16 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               setManualText(e.target.value);
               if (pasteHint) setPasteHint('');
             }}
-            rows={6}
-            placeholder="Google Lens या कहीं से कॉपी किया हुआ पैराग्राफ यहाँ पेस्ट करें (भाषा ऑटो पहचान ली जाएगी)..."
-            className="w-full rounded-xl border border-slate-300 p-3 text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+            placeholder="Google Lens या कहीं से कॉपी किया टेक्स्ट यहाँ पेस्ट करें..."
+            className="flex-1 min-h-[70px] w-full resize-none rounded-xl border border-slate-300 p-2.5 text-xs sm:text-sm leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
           />
 
           <button
             type="submit"
             disabled={!manualText.trim() || isDetectingText}
-            className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+            className="shrink-0 inline-flex min-h-[40px] w-full items-center justify-center rounded-xl bg-slate-900 px-4 py-1.5 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
           >
-            {isDetectingText ? 'भाषा पहचान रहे हैं...' : 'पूरा पैराग्राफ एक साथ पढ़ें'}
+            {isDetectingText ? 'भाषा पहचान रहे हैं...' : 'पूरा पैराग्राफ पढ़ें'}
           </button>
         </form>
       )}

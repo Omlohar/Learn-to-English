@@ -5,6 +5,8 @@ import {
   BookmarkCheck,
   Check,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   Image as ImageIcon,
   ListChecks,
@@ -56,6 +58,19 @@ import {
 } from '../engine/translator';
 import { SpeechMode, useOfflineSpeech } from '../hooks/useOfflineSpeech';
 
+export interface ReaderBookContext {
+  bookTitle: string;
+  chapterIndex: number;
+  totalChapters: number;
+  isCompleted: boolean;
+  hasPrev: boolean;
+  hasNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+  onToggleComplete: () => void;
+  onBackToBook: () => void;
+}
+
 interface ChapterReaderProps {
   title: string;
   rawText: string;
@@ -64,6 +79,7 @@ interface ChapterReaderProps {
   targetLang?: TargetLangCode;
   sourceLang?: SourceLangCode;
   sourceNotice?: string | null;
+  bookContext?: ReaderBookContext;
   onChangeSourceLang?: (lang: SourceLangCode) => void;
   onUpdateText: (newTitle: string, newText: string) => void;
   onSaveChapter: (title: string, rawText: string) => void;
@@ -87,6 +103,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   targetLang = 'hi',
   sourceLang = 'en',
   sourceNotice = null,
+  bookContext,
   onChangeSourceLang,
   onUpdateText,
   onSaveChapter,
@@ -878,10 +895,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               type="button"
               onClick={() => {
                 stop();
-                onBackToScan();
+                if (bookContext) {
+                  bookContext.onBackToBook();
+                } else {
+                  onBackToScan();
+                }
               }}
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0"
-              aria-label="वापस जाएँ"
+              aria-label={bookContext ? 'किताब पर वापस जाएँ' : 'वापस जाएँ'}
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
@@ -917,6 +938,60 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Book Chapter Navigation Bar (only shown when reading from My Books) */}
+        {bookContext && (
+          <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                stop();
+                bookContext.onBackToBook();
+              }}
+              className="text-[11px] font-bold text-indigo-950 hover:underline truncate max-w-[160px] sm:max-w-[260px]"
+            >
+              {bookContext.bookTitle} · {bookContext.chapterIndex + 1}/{bookContext.totalChapters}
+            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                disabled={!bookContext.hasPrev}
+                onClick={() => {
+                  stop();
+                  bookContext.onPrev();
+                }}
+                className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-indigo-200 bg-white px-2 text-[10px] font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-40 whitespace-nowrap"
+              >
+                <ChevronLeft className="h-3 w-3" />
+                पिछला
+              </button>
+              <button
+                type="button"
+                onClick={bookContext.onToggleComplete}
+                className={`inline-flex h-7 items-center gap-0.5 rounded-lg border px-2 text-[10px] font-semibold whitespace-nowrap ${
+                  bookContext.isCompleted
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-50'
+                }`}
+              >
+                <Check className="h-3 w-3" />
+                {bookContext.isCompleted ? 'पूरा हुआ' : 'पूरा टिक'}
+              </button>
+              <button
+                type="button"
+                disabled={!bookContext.hasNext}
+                onClick={() => {
+                  stop();
+                  bookContext.onNext();
+                }}
+                className="inline-flex h-7 items-center gap-0.5 rounded-lg border border-indigo-200 bg-white px-2 text-[10px] font-semibold text-indigo-900 hover:bg-indigo-100 disabled:opacity-40 whitespace-nowrap"
+              >
+                अगला
+                <ChevronRight className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Detected Source Language Badge + 1-Tap Override */}
         <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] min-w-0">
@@ -2362,6 +2437,50 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
               </article>
             );
           })}
+        </section>
+      )}
+
+      {/* Bottom Book Prev/Complete/Next Bar */}
+      {bookContext && (
+        <section className="rounded-2xl border border-indigo-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={!bookContext.hasPrev}
+            onClick={() => {
+              stop();
+              bookContext.onPrev();
+            }}
+            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+          >
+            <ChevronLeft className="h-4 w-4" />
+            पिछला अध्याय
+          </button>
+
+          <button
+            type="button"
+            onClick={bookContext.onToggleComplete}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+              bookContext.isCompleted
+                ? 'border-emerald-600 bg-emerald-600 text-white'
+                : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+            }`}
+          >
+            <Check className="h-4 w-4" />
+            {bookContext.isCompleted ? 'अध्याय पूरा ✓' : 'पूरा चिह्नित करें'}
+          </button>
+
+          <button
+            type="button"
+            disabled={!bookContext.hasNext}
+            onClick={() => {
+              stop();
+              bookContext.onNext();
+            }}
+            className="inline-flex min-h-[40px] items-center gap-1 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap"
+          >
+            अगला अध्याय
+            <ChevronRight className="h-4 w-4" />
+          </button>
         </section>
       )}
 
