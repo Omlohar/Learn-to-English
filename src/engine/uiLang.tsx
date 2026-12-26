@@ -32,6 +32,17 @@ export interface UiStrings {
   navRead: string;
   navBooks: string;
 
+  // About & Footer
+  aboutBtn: string;
+  aboutTitle: string;
+  aboutDesc: string;
+  aboutFirmLabel: string;
+  aboutEmailLabel: string;
+  aboutCopyEmail: string;
+  aboutCopied: string;
+  aboutSendEmail: string;
+  aboutClose: string;
+
   // PWA Install Modal
   installTitle: string;
   installOk: string;
@@ -222,6 +233,17 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     navScan: 'Scan',
     navRead: 'Read',
     navBooks: 'Books',
+
+    aboutBtn: 'About',
+    aboutTitle: 'About PadhoGuide',
+    aboutDesc:
+      'Scan book pages, paste text from Google Lens, organize chapters with an index, and listen with instant pronunciation and meaning in Indian and world languages — works offline too.',
+    aboutFirmLabel: 'Developed by',
+    aboutEmailLabel: 'Email',
+    aboutCopyEmail: 'Copy Email',
+    aboutCopied: 'Copied!',
+    aboutSendEmail: 'Send Email',
+    aboutClose: 'Close',
 
     installTitle: 'Install Offline App',
     installOk: 'OK',
@@ -414,6 +436,17 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     navRead: 'વાંચો',
     navBooks: 'પુસ્તકો',
 
+    aboutBtn: 'વિશે',
+    aboutTitle: 'PadhoGuide વિશે',
+    aboutDesc:
+      'પુસ્તકના પાના સ્કેન કરો, Google Lens માંથી લખાણ પેસ્ટ કરો, ઇન્ડેક્સ સાથે પ્રકરણો સાચવો, અને ભારતીય તેમજ વિશ્વ ભાષાઓમાં ઉચ્ચાર અને અર્થ સાથે સાંભળો — ઓફલાઇન પણ ચાલે છે.',
+    aboutFirmLabel: 'બનાવનાર ફર્મ',
+    aboutEmailLabel: 'ઈમેલ',
+    aboutCopyEmail: 'ઈમેલ કોપી કરો',
+    aboutCopied: 'કોપી થયું!',
+    aboutSendEmail: 'ઈમેલ મોકલો',
+    aboutClose: 'બંધ કરો',
+
     installTitle: 'ઓફલાઇન એપ ઇન્સ્ટોલ કરો',
     installOk: 'બરાબર',
     installClose: 'બંધ કરો',
@@ -604,6 +637,17 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     navScan: 'स्कैन',
     navRead: 'पढ़ें',
     navBooks: 'किताबें',
+
+    aboutBtn: 'अबाउट',
+    aboutTitle: 'PadhoGuide के बारे में',
+    aboutDesc:
+      'किताब के पन्ने स्कैन करें, Google Lens से टेक्स्ट पेस्ट करें, इंडेक्स के साथ अध्याय सेव करें, और भारतीय व विश्व भाषाओं में उच्चारण और अर्थ के साथ सुनें — ऑफ़लाइन भी चलता है।',
+    aboutFirmLabel: 'बनाने वाली फ़र्म',
+    aboutEmailLabel: 'ईमेल',
+    aboutCopyEmail: 'ईमेल कॉपी करें',
+    aboutCopied: 'कॉपी हो गया!',
+    aboutSendEmail: 'ईमेल भेजें',
+    aboutClose: 'बंद करें',
 
     installTitle: 'ऑफ़लाइन ऐप इंस्टॉल करें',
     installOk: 'ठीक है',

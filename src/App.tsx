@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Camera, Globe, Library, Moon, Sun, WifiOff } from 'lucide-react';
+import { BookOpen, Camera, Globe, Info, Library, Moon, Sun, WifiOff } from 'lucide-react';
+import { ABOUT_EMAIL, ABOUT_FIRM_NAME, ABOUT_LOGO_URL, AboutModal } from './components/AboutModal';
 import { CameraCaptureModal } from './components/CameraCaptureModal';
 import { ChapterReader, ReaderBookContext } from './components/ChapterReader';
 import { LibraryAndVocab } from './components/LibraryAndVocab';
@@ -28,6 +29,7 @@ export default function App() {
   const { uiLang, setUiLang, t } = useUiLang();
   const [activeTab, setActiveTab] = useState<ActiveTab>('scan');
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [pendingAutoScan, setPendingAutoScan] = useState(false);
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>(() => {
@@ -243,9 +245,17 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('scan')}
-              className="font-display text-[15px] sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left"
+              className="inline-flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2 text-left"
+              aria-label="PadhoGuide Home"
             >
-              PadhoGuide
+              <img
+                src={ABOUT_LOGO_URL}
+                alt={ABOUT_FIRM_NAME}
+                className="h-7 w-7 sm:h-9 sm:w-9 shrink-0 rounded-lg border border-slate-200 bg-white object-cover shadow-xs"
+              />
+              <span className="font-display text-[13px] sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+                PadhoGuide
+              </span>
             </button>
 
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -545,13 +555,13 @@ export default function App() {
           </div>
         </main>
 
-        {/* Compact Docked Bottom Navigation Bar */}
-        <nav className="shrink-0 border-t border-slate-200 bg-white">
+        {/* Compact Docked Bottom Navigation Bar + Thin About Strip */}
+        <nav className="shrink-0 overflow-hidden border-t border-slate-200 bg-white">
           <div className="mx-auto grid w-full max-w-6xl grid-cols-3">
             <button
               type="button"
               onClick={() => setActiveTab('scan')}
-              className={`flex min-h-[48px] sm:min-h-[52px] flex-col items-center justify-center gap-0.5 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
+              className={`flex min-h-[44px] sm:min-h-[48px] flex-col items-center justify-center gap-0.5 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
                 activeTab === 'scan' ? 'text-blue-700 font-bold' : 'text-slate-600'
               }`}
             >
@@ -562,7 +572,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('read')}
-              className={`flex min-h-[48px] sm:min-h-[52px] flex-col items-center justify-center gap-0.5 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
+              className={`flex min-h-[44px] sm:min-h-[48px] flex-col items-center justify-center gap-0.5 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
                 activeTab === 'read' ? 'text-blue-700 font-bold' : 'text-slate-600'
               }`}
             >
@@ -573,13 +583,36 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('library')}
-              className={`flex min-h-[48px] sm:min-h-[52px] flex-col items-center justify-center gap-0.5 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
+              className={`flex min-h-[44px] sm:min-h-[48px] flex-col items-center justify-center gap-0.5 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
                 activeTab === 'library' ? 'text-blue-700 font-bold' : 'text-slate-600'
               }`}
             >
               <Library className="h-[18px] w-[18px]" />
               <span className="whitespace-nowrap">{t.navBooks}</span>
             </button>
+          </div>
+
+          <div className="border-t border-slate-100 bg-slate-50">
+            <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3 py-1 text-[10px] leading-tight text-slate-600">
+              <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                <span className="shrink-0 font-bold text-slate-700">{ABOUT_FIRM_NAME}</span>
+                <span className="shrink-0 text-slate-400">·</span>
+                <a
+                  href={`mailto:${ABOUT_EMAIL}`}
+                  className="min-w-0 truncate font-medium text-blue-700 hover:underline"
+                >
+                  {ABOUT_EMAIL}
+                </a>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAboutOpen(true)}
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-blue-700 hover:underline"
+              >
+                <Info className="h-3 w-3" />
+                <span>{t.aboutBtn}</span>
+              </button>
+            </div>
           </div>
         </nav>
       </div>
@@ -594,6 +627,9 @@ export default function App() {
           setActiveTab('scan');
         }}
       />
+
+      {/* About & Contact Modal */}
+      <AboutModal isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
     </div>
   );
 }
