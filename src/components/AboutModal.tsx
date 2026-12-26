@@ -51,7 +51,7 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -70,7 +70,7 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
             />
             <div>
               <h2 className="font-display text-base font-bold text-slate-900">{t.aboutTitle}</h2>
-              <p className="text-[11px] font-medium text-slate-500">PadhoGuide</p>
+              <p className="text-[11px] font-medium text-slate-500">International Language ReadMaster</p>
             </div>
           </div>
           <button

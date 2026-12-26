@@ -16,8 +16,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
           id: './',
-          name: 'PadhoGuide — ऑफ़लाइन इंग्लिश से हिंदी रीडर',
-          short_name: 'PadhoGuide',
+          name: 'International Language ReadMaster',
+          short_name: 'ReadMaster',
           description: 'बिना इंटरनेट और बिना किसी API खर्च के इंग्लिश चैप्टर की फोटो से उच्चारण और पैराग्राफ हिंदी अनुवाद।',
           theme_color: '#1D4ED8',
           background_color: '#F8FAFC',

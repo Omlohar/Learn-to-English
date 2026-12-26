@@ -191,7 +191,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    process.stdout.write(`PadhoGuide server listening on http://0.0.0.0:${port}\n`);
+    process.stdout.write(`ReadMaster server listening on http://0.0.0.0:${port}\n`);
   });
 }
 

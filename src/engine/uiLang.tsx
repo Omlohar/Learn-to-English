@@ -235,7 +235,7 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     navBooks: 'Books',
 
     aboutBtn: 'About',
-    aboutTitle: 'About PadhoGuide',
+    aboutTitle: 'About ReadMaster',
     aboutDesc:
       'Scan book pages, paste text from Google Lens, organize chapters with an index, and listen with instant pronunciation and meaning in Indian and world languages — works offline too.',
     aboutFirmLabel: 'Developed by',
@@ -437,7 +437,7 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     navBooks: 'પુસ્તકો',
 
     aboutBtn: 'વિશે',
-    aboutTitle: 'PadhoGuide વિશે',
+    aboutTitle: 'ReadMaster વિશે',
     aboutDesc:
       'પુસ્તકના પાના સ્કેન કરો, Google Lens માંથી લખાણ પેસ્ટ કરો, ઇન્ડેક્સ સાથે પ્રકરણો સાચવો, અને ભારતીય તેમજ વિશ્વ ભાષાઓમાં ઉચ્ચાર અને અર્થ સાથે સાંભળો — ઓફલાઇન પણ ચાલે છે.',
     aboutFirmLabel: 'બનાવનાર ફર્મ',
@@ -639,7 +639,7 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     navBooks: 'किताबें',
 
     aboutBtn: 'अबाउट',
-    aboutTitle: 'PadhoGuide के बारे में',
+    aboutTitle: 'ReadMaster के बारे में',
     aboutDesc:
       'किताब के पन्ने स्कैन करें, Google Lens से टेक्स्ट पेस्ट करें, इंडेक्स के साथ अध्याय सेव करें, और भारतीय व विश्व भाषाओं में उच्चारण और अर्थ के साथ सुनें — ऑफ़लाइन भी चलता है।',
     aboutFirmLabel: 'बनाने वाली फ़र्म',

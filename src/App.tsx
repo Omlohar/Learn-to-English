@@ -229,7 +229,12 @@ export default function App() {
     if (res.ok && addedBooksCount > 0) {
       return {
         ...res,
-        messageHi: `बैकअप जुड़ गया: ${addedBooksCount} नई किताबें, ${res.addedChapters} नए पाठ और ${res.addedWords} नए शब्द जोड़े गए।`,
+        messageHi:
+          uiLang === 'en'
+            ? `Backup merged: ${addedBooksCount} new books, ${res.addedChapters} lessons and ${res.addedWords} words added.`
+            : uiLang === 'gu'
+              ? `બેકઅપ ઉમેરાયું: ${addedBooksCount} નવા પુસ્તકો, ${res.addedChapters} પાઠ અને ${res.addedWords} શબ્દો ઉમેરાયા.`
+              : `बैकअप जुड़ गया: ${addedBooksCount} नई किताबें, ${res.addedChapters} नए पाठ और ${res.addedWords} नए शब्द जोड़े गए।`,
       };
     }
     return res;
@@ -246,7 +251,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveTab('scan')}
               className="inline-flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2 text-left"
-              aria-label="PadhoGuide Home"
+              aria-label="ReadMaster Home"
             >
               <img
                 src={ABOUT_LOGO_URL}
@@ -254,7 +259,7 @@ export default function App() {
                 className="h-7 w-7 sm:h-9 sm:w-9 shrink-0 rounded-lg border border-slate-200 bg-white object-cover shadow-xs"
               />
               <span className="font-display text-[13px] sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-                PadhoGuide
+                ReadMaster
               </span>
             </button>
 
@@ -332,8 +337,20 @@ export default function App() {
                     m === 'auto' ? 'online' : m === 'online' ? 'offline' : 'auto'
                   )
                 }
-                aria-label="इंटरनेट मोड बदलें"
-                title="ऑटो / ऑनलाइन / ऑफ़लाइन बदलें"
+                aria-label={
+                  uiLang === 'en'
+                    ? 'Switch internet mode'
+                    : uiLang === 'gu'
+                      ? 'ઇન્ટરનેટ મોડ બદલો'
+                      : 'इंटरनेट मोड बदलें'
+                }
+                title={
+                  uiLang === 'en'
+                    ? 'Auto / Online / Offline'
+                    : uiLang === 'gu'
+                      ? 'ઓટો / ઓનલાઇન / ઓફલાઇન'
+                      : 'ऑटो / ऑनलाइन / ऑफ़लाइन बदलें'
+                }
                 className={`sm:hidden inline-flex h-7 items-center gap-1 rounded-lg border px-1.5 text-[10px] font-bold shrink-0 whitespace-nowrap ${
                   effectiveOnline
                     ? 'border-blue-200 bg-blue-50 text-blue-800'

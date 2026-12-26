@@ -20,7 +20,7 @@ export interface SavedWord {
 }
 
 export interface LibraryBackupPayload {
-  app: 'PadhoGuide';
+  app: 'ReadMaster' | 'PadhoGuide';
   version: 1;
   exportedAt: string;
   chapters: SavedChapter[];
@@ -149,7 +149,7 @@ export function useLocalLibrary() {
 
   const exportLibraryData = useCallback((): LibraryBackupPayload => {
     return {
-      app: 'PadhoGuide',
+      app: 'ReadMaster',
       version: 1,
       exportedAt: new Date().toISOString(),
       chapters,
@@ -166,7 +166,7 @@ export function useLocalLibrary() {
         ok: false,
         addedChapters: 0,
         addedWords: 0,
-        messageHi: 'यह फ़ाइल सही PadhoGuide बैकअप (JSON) नहीं है।',
+        messageHi: 'यह फ़ाइल सही ReadMaster बैकअप (JSON) नहीं है।',
       };
     }
 

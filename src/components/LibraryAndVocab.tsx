@@ -76,7 +76,7 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
   preferOnline = false,
   targetLang = 'hi',
 }) => {
-  const { t } = useUiLang();
+  const { uiLang, t } = useUiLang();
   const { speakWord } = useOfflineSpeech(preferOnline, targetLang);
   const langInfo = getTargetLanguage(targetLang);
   const importInputRef = useRef<HTMLInputElement | null>(null);
@@ -96,7 +96,7 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
       const a = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 10);
       a.href = url;
-      a.download = `PadhoGuide-Backup-${stamp}.json`;
+      a.download = `ReadMaster-Backup-${stamp}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -104,10 +104,23 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
       const bookCount = payload.books?.length || 0;
       setBackupNotice({
         ok: true,
-        text: `बैकअप डाउनलोड हो गया (${bookCount} किताबें, ${payload.chapters.length} पाठ, ${payload.savedWords.length} शब्द)।`,
+        text:
+          uiLang === 'en'
+            ? `Backup downloaded (${bookCount} books, ${payload.chapters.length} lessons, ${payload.savedWords.length} words).`
+            : uiLang === 'gu'
+              ? `બેકઅપ ડાઉનલોડ થયું (${bookCount} પુસ્તકો, ${payload.chapters.length} પાઠ, ${payload.savedWords.length} શબ્દો).`
+              : `बैकअप डाउनलोड हो गया (${bookCount} किताबें, ${payload.chapters.length} पाठ, ${payload.savedWords.length} शब्द)।`,
       });
     } catch {
-      setBackupNotice({ ok: false, text: 'बैकअप डाउनलोड नहीं हो सका।' });
+      setBackupNotice({
+        ok: false,
+        text:
+          uiLang === 'en'
+            ? 'Could not download backup.'
+            : uiLang === 'gu'
+              ? 'બેકઅપ ડાઉનલોડ થઈ શક્યું નહીં.'
+              : 'बैकअप डाउनलोड नहीं हो सका।',
+      });
     }
   };
 
@@ -123,7 +136,15 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
       }
     };
     reader.onerror = () => {
-      setBackupNotice({ ok: false, text: 'बैकअप फ़ाइल पढ़ी नहीं जा सकी।' });
+      setBackupNotice({
+        ok: false,
+        text:
+          uiLang === 'en'
+            ? 'Could not read backup file.'
+            : uiLang === 'gu'
+              ? 'બેકઅપ ફાઇલ વાંચી શકાઈ નહીં.'
+              : 'बैकअप फ़ाइल पढ़ी नहीं जा सकी।',
+      });
     };
     reader.readAsText(file);
   };
@@ -407,7 +428,7 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
                       <button
                         type="button"
                         onClick={() => speakWord(item.word, item.sourceLang)}
-                        aria-label="सुनें"
+                        aria-label={t.listenPron}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-blue-700"
                       >
                         <Volume2 className="h-3.5 w-3.5" />
@@ -415,7 +436,7 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
                       <button
                         type="button"
                         onClick={() => onRemoveWord(item)}
-                        aria-label="हटाएँ"
+                        aria-label={t.deleteLabel}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-red-700"
                       >
                         <Trash2 className="h-3.5 w-3.5" />

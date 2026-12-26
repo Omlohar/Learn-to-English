@@ -501,7 +501,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       const blob = await (await fetch(exportUrl)).blob();
       const mimeType = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/png';
       const ext = mimeType.includes('jpeg') || mimeType.includes('jpg') ? 'jpg' : 'png';
-      const file = new File([blob], `padhoguide-page.${ext}`, { type: mimeType });
+      const file = new File([blob], `readmaster-page.${ext}`, { type: mimeType });
 
       const nav = navigator as Navigator & {
         canShare?: (data?: ShareData) => boolean;
@@ -509,7 +509,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
         await nav.share({
           files: [file],
-          title: 'PadhoGuide फ़ोटो',
+          title: 'ReadMaster Photo',
         });
         setShareHint(
           'शेयर शीट में "Google Lens" / "Search image" चुनकर टेक्स्ट कॉपी करें, फिर वापस आकर "पेस्ट करके पढ़ें" दबाएँ।'
