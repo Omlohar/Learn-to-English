@@ -63,6 +63,8 @@ export interface ReaderBookContext {
   bookTitle: string;
   chapterIndex: number;
   totalChapters: number;
+  indexLabel?: string;
+  pageLabel?: string;
   isCompleted: boolean;
   hasPrev: boolean;
   hasNext: boolean;
@@ -954,9 +956,16 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                 stop();
                 bookContext.onBackToBook();
               }}
-              className="text-[11px] font-bold text-indigo-950 hover:underline truncate max-w-[160px] sm:max-w-[260px]"
+              className="inline-flex items-center gap-1.5 text-[11px] font-bold text-indigo-950 hover:underline min-w-0 max-w-[200px] sm:max-w-[320px]"
             >
-              {bookContext.bookTitle} · {bookContext.chapterIndex + 1}/{bookContext.totalChapters}
+              <span className="truncate">
+                {bookContext.bookTitle} · {bookContext.indexLabel || bookContext.chapterIndex + 1}/{bookContext.totalChapters}
+              </span>
+              {bookContext.pageLabel && (
+                <span className="shrink-0 rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                  {t.pageBadgePrefix} {bookContext.pageLabel}
+                </span>
+              )}
             </button>
             <div className="flex items-center gap-1 shrink-0">
               <button
@@ -2534,18 +2543,25 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {t.prevChapter}
           </button>
 
-          <button
-            type="button"
-            onClick={bookContext.onToggleComplete}
-            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
-              bookContext.isCompleted
-                ? 'border-emerald-600 bg-emerald-600 text-white'
-                : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
-            }`}
-          >
-            <Check className="h-4 w-4" />
-            {bookContext.isCompleted ? t.markedDone : t.markDone}
-          </button>
+          <div className="flex items-center gap-2">
+            {bookContext.pageLabel && (
+              <span className="inline-flex min-h-[34px] items-center rounded-xl border border-blue-200 bg-blue-50 px-2.5 text-xs font-bold text-blue-800 tabular-nums whitespace-nowrap">
+                {t.pageBadgePrefix} {bookContext.pageLabel}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={bookContext.onToggleComplete}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap ${
+                bookContext.isCompleted
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100'
+              }`}
+            >
+              <Check className="h-4 w-4" />
+              {bookContext.isCompleted ? t.markedDone : t.markDone}
+            </button>
+          </div>
 
           <button
             type="button"

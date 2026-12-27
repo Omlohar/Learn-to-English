@@ -145,6 +145,8 @@ export interface UiStrings {
   continueReading: string;
   addIndexTitle: string;
   idxNumPlaceholder: string;
+  pagePlaceholder: string;
+  pageBadgePrefix: string;
   sectionPlaceholder: string;
   entryTitlePlaceholder: string;
   entryPasteHint: string;
@@ -342,6 +344,8 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     continueReading: 'Continue',
     addIndexTitle: 'Add Index / Chapter (1 or many)',
     idxNumPlaceholder: 'No.',
+    pagePlaceholder: 'Page (e.g. 14)',
+    pageBadgePrefix: 'p.',
     sectionPlaceholder: 'Section (e.g. Medical, Story, Part 1)',
     entryTitlePlaceholder: 'Title / Topic / Story name (optional)',
     entryPasteHint: 'Paste text from Google Lens. Use Chapter 1 / अध्याय 1 / --- to split multiple chapters at once.',
@@ -544,6 +548,8 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     continueReading: 'અહીંથી આગળ વાંચો',
     addIndexTitle: 'નવું ઇન્ડેક્સ / પ્રકરણ ઉમેરો (1 કે વધારે)',
     idxNumPlaceholder: 'નં.',
+    pagePlaceholder: 'પેજ (દા.ત. 14)',
+    pageBadgePrefix: 'પૃ.',
     sectionPlaceholder: 'વિભાગ (દા.ત. ચિકિત્સા, વાર્તા, ભાગ 1)',
     entryTitlePlaceholder: 'શીર્ષક / વિષય / વાર્તાનું નામ (મરજિયાત)',
     entryPasteHint: 'Google Lens માંથી કોપી કરેલું પેસ્ટ કરો. એકસાથે અનેક પ્રકરણ માટે Chapter 1 / --- વાપરો.',
@@ -746,6 +752,8 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     continueReading: 'यहीं से आगे पढ़ें',
     addIndexTitle: 'नया इंडेक्स / चैप्टर जोड़ें (1 या कई एक साथ)',
     idxNumPlaceholder: 'नं.',
+    pagePlaceholder: 'पेज (जैसे 14)',
+    pageBadgePrefix: 'पेज',
     sectionPlaceholder: 'सेक्शन (जैसे: चिकित्सा, स्टोरी, भाग 1)',
     entryTitlePlaceholder: 'शीर्षक / कहानी या विषय का नाम (वैकल्पिक)',
     entryPasteHint: 'Google Lens से कॉपी किया टेक्स्ट पेस्ट करें। कई चैप्टर के लिए Chapter 1 / अध्याय 1 / --- लिखें।',

@@ -191,6 +191,8 @@ export default function App() {
           bookTitle: activeBookObj.title,
           chapterIndex: activeBookChapterIdx,
           totalChapters: activeBookObj.chapters.length,
+          indexLabel: activeBookChapter.indexLabel,
+          pageLabel: activeBookChapter.pageLabel,
           isCompleted: activeBookChapter.completed,
           hasPrev: activeBookChapterIdx > 0,
           hasNext: activeBookChapterIdx < activeBookObj.chapters.length - 1,

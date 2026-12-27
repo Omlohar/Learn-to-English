@@ -45,6 +45,7 @@ function buildBookChapters(
     .map((d, idx) => {
       const section = d.section?.trim().slice(0, 60);
       const indexLabel = d.indexLabel?.trim().slice(0, 32);
+      const pageLabel = d.pageLabel?.trim().slice(0, 24);
       return {
         id: createBookId(`ch${idx}`),
         title: d.title.trim() || `अध्याय ${idx + 1}`,
@@ -54,6 +55,7 @@ function buildBookChapters(
         updatedAt: stamp,
         ...(section ? { section } : {}),
         ...(indexLabel ? { indexLabel } : {}),
+        ...(pageLabel ? { pageLabel } : {}),
       };
     });
 }
@@ -186,7 +188,10 @@ export function useBooksLibrary() {
       bookId: string,
       chapterId: string,
       patch: Partial<
-        Pick<BookChapter, 'title' | 'rawText' | 'sourceLang' | 'completed' | 'section' | 'indexLabel'>
+        Pick<
+          BookChapter,
+          'title' | 'rawText' | 'sourceLang' | 'completed' | 'section' | 'indexLabel' | 'pageLabel'
+        >
       >
     ) => {
       const stamp = todayLabelHi();
@@ -201,6 +206,8 @@ export function useBooksLibrary() {
             patch.section !== undefined ? patch.section.trim().slice(0, 60) : c.section;
           const nextIndexLabel =
             patch.indexLabel !== undefined ? patch.indexLabel.trim().slice(0, 32) : c.indexLabel;
+          const nextPageLabel =
+            patch.pageLabel !== undefined ? patch.pageLabel.trim().slice(0, 24) : c.pageLabel;
           const updatedCh: BookChapter = {
             ...c,
             title:
@@ -219,6 +226,8 @@ export function useBooksLibrary() {
           else delete updatedCh.section;
           if (nextIndexLabel) updatedCh.indexLabel = nextIndexLabel;
           else delete updatedCh.indexLabel;
+          if (nextPageLabel) updatedCh.pageLabel = nextPageLabel;
+          else delete updatedCh.pageLabel;
           return updatedCh;
         });
         if (!changed) return b;

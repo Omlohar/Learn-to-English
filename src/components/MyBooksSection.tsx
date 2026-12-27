@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -22,6 +22,9 @@ import {
   BookChapter,
   BookRecord,
   SplitChapterDraft,
+  deriveShortTitleFromText,
+  extractPageLabelFromText,
+  nextChapterIndexNumber,
   splitBookTextIntoChapters,
 } from '../engine/booksDb';
 import {
@@ -52,7 +55,7 @@ interface MyBooksSectionProps {
     bookId: string,
     chapterId: string,
     patch: Partial<
-      Pick<BookChapter, 'title' | 'rawText' | 'completed' | 'section' | 'indexLabel'>
+      Pick<BookChapter, 'title' | 'rawText' | 'completed' | 'section' | 'indexLabel' | 'pageLabel'>
     >
   ) => void;
   onDeleteChapter: (bookId: string, chapterId: string) => void;
@@ -65,12 +68,7 @@ const UNCATEGORIZED_LABEL = 'सामान्य';
 const GENERAL_SECTION_LABEL = 'मुख्य सूची';
 
 function deriveQuickTitle(text: string, fallbackIndex: number): string {
-  const firstLine = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find(Boolean);
-  if (!firstLine) return `अध्याय ${fallbackIndex}`;
-  const clean = firstLine.replace(/\s+/g, ' ').trim();
+  const clean = deriveShortTitleFromText(text, fallbackIndex);
   return clean.length > 52 ? `${clean.slice(0, 52)}...` : clean;
 }
 
@@ -128,6 +126,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
   const [showAddChaptersForm, setShowAddChaptersForm] = useState(false);
   const [addChapterTitle, setAddChapterTitle] = useState('');
   const [addIndexLabel, setAddIndexLabel] = useState('');
+  const [addPageLabel, setAddPageLabel] = useState('');
   const [addSection, setAddSection] = useState('');
   const [addRawText, setAddRawText] = useState('');
   const [addPreview, setAddPreview] = useState<SplitChapterDraft[] | null>(null);
@@ -137,12 +136,35 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
   const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editIndexLabel, setEditIndexLabel] = useState('');
+  const [editPageLabel, setEditPageLabel] = useState('');
   const [editSection, setEditSection] = useState('');
   const [editText, setEditText] = useState('');
 
   // 2-tap inline delete confirmations (no window.confirm)
   const [confirmDeleteBookId, setConfirmDeleteBookId] = useState<string | null>(null);
   const [confirmDeleteChapterId, setConfirmDeleteChapterId] = useState<string | null>(null);
+
+  // Prevent draft/filter/edit state leakage when switching directly between books
+  const prevSelectedBookIdRef = useRef<string | null>(selectedBookId);
+  useEffect(() => {
+    if (prevSelectedBookIdRef.current !== selectedBookId) {
+      prevSelectedBookIdRef.current = selectedBookId;
+      setShowAddChaptersForm(false);
+      setAddChapterTitle('');
+      setAddIndexLabel('');
+      setAddPageLabel('');
+      setAddSection('');
+      setAddRawText('');
+      setAddPreview(null);
+      setAddNotice('');
+      setEditingChapterId(null);
+      setEditingBookMeta(false);
+      setConfirmDeleteChapterId(null);
+      setSearchQuery('');
+      setSectionFilter('ALL');
+      setBookBanner(null);
+    }
+  }, [selectedBookId]);
 
   const activeBook = useMemo(
     () => (selectedBookId ? books.find((b) => b.id === selectedBookId) || null : null),
@@ -192,6 +214,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
         return (
           ch.title.toLowerCase().includes(q) ||
           (ch.indexLabel || '').toLowerCase().includes(q) ||
+          (ch.pageLabel || '').toLowerCase().includes(q) ||
           (ch.section || '').toLowerCase().includes(q)
         );
       });
@@ -230,6 +253,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
     setShowAddChaptersForm(false);
     setAddChapterTitle('');
     setAddIndexLabel('');
+    setAddPageLabel('');
     setAddSection('');
     setAddRawText('');
     setAddPreview(null);
@@ -339,7 +363,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
         );
         return;
       }
-      const nextNum = activeBook.chapters.length + 1;
+      const nextNum = nextChapterIndexNumber(activeBook.chapters);
       const drafts = splitBookTextIntoChapters(clip, deriveQuickTitle(clip, nextNum));
       const enriched: SplitChapterDraft[] = drafts.map((d, i) => ({
         ...d,
@@ -379,7 +403,8 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
         lastSec = sec;
       }
       const num = ch.indexLabel?.trim() || String(idx + 1);
-      lines.push(`${num}. ${ch.title}${ch.completed ? ' ✓' : ''}`);
+      const pg = ch.pageLabel?.trim() ? ` (${t.pageBadgePrefix} ${ch.pageLabel.trim()})` : '';
+      lines.push(`${num}. ${ch.title}${pg}${ch.completed ? ' ✓' : ''}`);
     });
     const out = lines.join('\n');
     try {
@@ -476,19 +501,26 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
       );
       return;
     }
-    const nextNum = (activeBook?.chapters.length || 0) + 1;
+    const nextNum = activeBook ? nextChapterIndexNumber(activeBook.chapters) : 1;
     const fallbackTitle = addChapterTitle.trim() || deriveQuickTitle(trimmed, nextNum);
     const rawDrafts = splitBookTextIntoChapters(trimmed, fallbackTitle);
     const sec = addSection.trim();
-    const drafts: SplitChapterDraft[] = rawDrafts.map((d, i) => ({
-      ...d,
-      title: rawDrafts.length === 1 && addChapterTitle.trim() ? addChapterTitle.trim() : d.title,
-      indexLabel:
-        rawDrafts.length === 1 && addIndexLabel.trim()
-          ? addIndexLabel.trim()
-          : String(nextNum + i),
-      ...(sec ? { section: sec } : {}),
-    }));
+    const manualPage = addPageLabel.trim();
+    const drafts: SplitChapterDraft[] = rawDrafts.map((d, i) => {
+      const autoPage = d.pageLabel || (rawDrafts.length === 1 ? extractPageLabelFromText(trimmed) : undefined);
+      const resolvedPage =
+        rawDrafts.length === 1 && manualPage ? manualPage : autoPage;
+      return {
+        ...d,
+        title: rawDrafts.length === 1 && addChapterTitle.trim() ? addChapterTitle.trim() : d.title,
+        indexLabel:
+          rawDrafts.length === 1 && addIndexLabel.trim()
+            ? addIndexLabel.trim()
+            : String(nextNum + i),
+        ...(resolvedPage ? { pageLabel: resolvedPage } : {}),
+        ...(sec ? { section: sec } : {}),
+      };
+    });
     setAddPreview(drafts);
     setAddNotice('');
   };
@@ -507,20 +539,42 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
       );
       return;
     }
-    const nextNum = activeBook.chapters.length + 1;
+    const nextNum = nextChapterIndexNumber(activeBook.chapters);
     const fallbackTitle = addChapterTitle.trim() || deriveQuickTitle(trimmed, nextNum);
     const sec = addSection.trim();
-    const drafts: SplitChapterDraft[] =
-      addPreview ||
-      splitBookTextIntoChapters(trimmed, fallbackTitle).map((d, i, arr) => ({
-        ...d,
-        title: arr.length === 1 && addChapterTitle.trim() ? addChapterTitle.trim() : d.title,
-        indexLabel:
-          arr.length === 1 && addIndexLabel.trim()
-            ? addIndexLabel.trim()
-            : String(nextNum + i),
-        ...(sec ? { section: sec } : {}),
-      }));
+    const manualPage = addPageLabel.trim();
+    const drafts: SplitChapterDraft[] = addPreview
+      ? addPreview.map((d, i, arr) => {
+          const resolvedPage =
+            d.pageLabel?.trim() || (arr.length === 1 && manualPage ? manualPage : undefined);
+          return {
+            ...d,
+            title: arr.length === 1 && addChapterTitle.trim() ? addChapterTitle.trim() : d.title,
+            indexLabel:
+              d.indexLabel?.trim() ||
+              (arr.length === 1 && addIndexLabel.trim()
+                ? addIndexLabel.trim()
+                : String(nextNum + i)),
+            ...(resolvedPage ? { pageLabel: resolvedPage } : {}),
+            ...(sec ? { section: sec } : {}),
+          };
+        })
+      : splitBookTextIntoChapters(trimmed, fallbackTitle).map((d, i, arr) => {
+          const autoPage =
+            d.pageLabel || (arr.length === 1 ? extractPageLabelFromText(trimmed) : undefined);
+          const resolvedPage =
+            arr.length === 1 && manualPage ? manualPage : autoPage;
+          return {
+            ...d,
+            title: arr.length === 1 && addChapterTitle.trim() ? addChapterTitle.trim() : d.title,
+            indexLabel:
+              arr.length === 1 && addIndexLabel.trim()
+                ? addIndexLabel.trim()
+                : String(nextNum + i),
+            ...(resolvedPage ? { pageLabel: resolvedPage } : {}),
+            ...(sec ? { section: sec } : {}),
+          };
+        });
     onAddChapters(activeBook.id, drafts);
     resetAddChaptersForm();
     setBookBanner({
@@ -537,6 +591,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
     setEditingChapterId(ch.id);
     setEditTitle(ch.title);
     setEditIndexLabel(ch.indexLabel || '');
+    setEditPageLabel(ch.pageLabel || '');
     setEditSection(ch.section || '');
     setEditText(ch.rawText);
     setConfirmDeleteChapterId(null);
@@ -547,6 +602,7 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
     onUpdateChapter(bookId, chapterId, {
       title: editTitle.trim() || uiMsg('Chapter', 'પ્રકરણ', 'अध्याय'),
       indexLabel: editIndexLabel.trim(),
+      pageLabel: editPageLabel.trim(),
       section: editSection.trim(),
       rawText: editText.trim(),
     });
@@ -570,12 +626,19 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
         return (
           <div key={ch.id} className="py-2.5 first:pt-0 last:pb-0">
             <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/40 p-2.5">
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5">
                 <input
                   type="text"
                   value={editIndexLabel}
                   onChange={(e) => setEditIndexLabel(e.target.value)}
-                  placeholder={uiMsg('No. (e.g. 1.1)', 'નં. (દા.ત. 1.1)', 'नं. (जैसे 1.1)')}
+                  placeholder={t.idxNumPlaceholder}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={editPageLabel}
+                  onChange={(e) => setEditPageLabel(e.target.value)}
+                  placeholder={t.pagePlaceholder}
                   className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none"
                 />
                 <input
@@ -650,10 +713,15 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                   <span className="tabular-nums text-blue-700 mr-1.5">{displayIdx}.</span>
                   {ch.title}
                 </p>
-                <p className="text-[10px] text-slate-500 mt-0.5">
-                  {langDisplay(ch.sourceLang)}
-                  {isLastRead ? ` · ${t.lastReadWord}` : ''}
-                  {ch.completed ? ` · ${t.completedWord}` : ''}
+                <p className="text-[10px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  {ch.pageLabel ? (
+                    <span className="inline-flex items-center rounded bg-blue-50 border border-blue-200 px-1.5 py-0.2 font-semibold text-blue-800 tabular-nums">
+                      {t.pageBadgePrefix} {ch.pageLabel}
+                    </span>
+                  ) : null}
+                  <span>{langDisplay(ch.sourceLang)}</span>
+                  {isLastRead ? <span>· {t.lastReadWord}</span> : null}
+                  {ch.completed ? <span>· {t.completedWord}</span> : null}
                 </p>
               </button>
             </div>
@@ -935,20 +1003,27 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-4 gap-1.5">
               <input
                 type="text"
                 value={addIndexLabel}
                 onChange={(e) => setAddIndexLabel(e.target.value)}
-                placeholder={`${t.idxNumPlaceholder} (${activeBook.chapters.length + 1})`}
-                className="rounded-xl border border-slate-300 px-2.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                placeholder={`${t.idxNumPlaceholder} (${nextChapterIndexNumber(activeBook.chapters)})`}
+                className="rounded-xl border border-slate-300 px-2 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={addPageLabel}
+                onChange={(e) => setAddPageLabel(e.target.value)}
+                placeholder={t.pagePlaceholder}
+                className="rounded-xl border border-slate-300 px-2 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
               />
               <input
                 type="text"
                 value={addSection}
                 onChange={(e) => setAddSection(e.target.value)}
                 placeholder={t.sectionPlaceholder}
-                className="col-span-2 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                className="col-span-2 rounded-xl border border-slate-300 px-2.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
               />
             </div>
 
@@ -1058,6 +1133,8 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                       <input
                         type="text"
                         value={d.indexLabel || String(i + 1)}
+                        aria-label={t.idxNumPlaceholder}
+                        title={t.idxNumPlaceholder}
                         onChange={(e) =>
                           setAddPreview((prev) =>
                             prev
@@ -1067,7 +1144,24 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
                               : null
                           )
                         }
-                        className="w-12 shrink-0 rounded-lg border border-emerald-300 bg-white px-1.5 py-1 text-[11px] text-center tabular-nums text-emerald-900 focus:border-emerald-700 focus:outline-none"
+                        className="w-11 shrink-0 rounded-lg border border-emerald-300 bg-white px-1 py-1 text-[11px] text-center tabular-nums text-emerald-900 focus:border-emerald-700 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={d.pageLabel || ''}
+                        placeholder={t.pageBadgePrefix}
+                        aria-label={t.pagePlaceholder}
+                        title={t.pagePlaceholder}
+                        onChange={(e) =>
+                          setAddPreview((prev) =>
+                            prev
+                              ? prev.map((item, idx) =>
+                                  idx === i ? { ...item, pageLabel: e.target.value } : item
+                                )
+                              : null
+                          )
+                        }
+                        className="w-14 shrink-0 rounded-lg border border-blue-300 bg-white px-1.5 py-1 text-[11px] text-center tabular-nums text-blue-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
                       />
                       <input
                         type="text"
@@ -1430,9 +1524,39 @@ export const MyBooksSection: React.FC<MyBooksSectionProps> = ({
               <div className="max-h-[180px] overflow-y-auto space-y-1.5 pr-1">
                 {newBookPreview.map((d, i) => (
                   <div key={`${i}-${d.rawText.length}`} className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-emerald-900 w-6 shrink-0 tabular-nums">
-                      {d.indexLabel || i + 1}.
-                    </span>
+                    <input
+                      type="text"
+                      value={d.indexLabel || String(i + 1)}
+                      aria-label={t.idxNumPlaceholder}
+                      title={t.idxNumPlaceholder}
+                      onChange={(e) =>
+                        setNewBookPreview((prev) =>
+                          prev
+                            ? prev.map((item, idx) =>
+                                idx === i ? { ...item, indexLabel: e.target.value } : item
+                              )
+                            : null
+                        )
+                      }
+                      className="w-11 shrink-0 rounded-lg border border-emerald-300 bg-white px-1 py-1 text-[11px] text-center tabular-nums text-emerald-900 focus:border-emerald-700 focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={d.pageLabel || ''}
+                      placeholder={t.pageBadgePrefix}
+                      aria-label={t.pagePlaceholder}
+                      title={t.pagePlaceholder}
+                      onChange={(e) =>
+                        setNewBookPreview((prev) =>
+                          prev
+                            ? prev.map((item, idx) =>
+                                idx === i ? { ...item, pageLabel: e.target.value } : item
+                              )
+                            : null
+                        )
+                      }
+                      className="w-14 shrink-0 rounded-lg border border-blue-300 bg-white px-1.5 py-1 text-[11px] text-center tabular-nums text-blue-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                    />
                     <input
                       type="text"
                       value={d.title}

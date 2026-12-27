@@ -9,8 +9,10 @@ export interface BookChapter {
   updatedAt: string;
   /** Optional grouping inside the book index (e.g., चिकित्सा, स्टोरी, भाग 1) */
   section?: string;
-  /** Optional custom index number/label (e.g., 1, 1.2, कहानी 3, पृष्ठ 14) */
+  /** Optional custom index number/label (e.g., 1, 1.2, कहानी 3) */
   indexLabel?: string;
+  /** Optional printed book page number or range (e.g., "14" or "14-18") */
+  pageLabel?: string;
 }
 
 export interface BookRecord {
@@ -30,6 +32,7 @@ export interface SplitChapterDraft {
   rawText: string;
   section?: string;
   indexLabel?: string;
+  pageLabel?: string;
 }
 
 export const BOOK_CATEGORY_PRESETS: string[] = [
@@ -150,6 +153,10 @@ export function sanitizeBookRecord(raw: unknown): BookRecord | null {
         typeof c.indexLabel === 'string' && c.indexLabel.trim()
           ? c.indexLabel.trim().slice(0, 32)
           : undefined;
+      const pageLabel =
+        typeof c.pageLabel === 'string' && c.pageLabel.trim()
+          ? c.pageLabel.trim().slice(0, 24)
+          : undefined;
       return {
         id: c.id.trim() || createBookId('ch'),
         title:
@@ -162,6 +169,7 @@ export function sanitizeBookRecord(raw: unknown): BookRecord | null {
         updatedAt: typeof c.updatedAt === 'string' && c.updatedAt ? c.updatedAt : formatDateHi(),
         ...(section ? { section } : {}),
         ...(indexLabel ? { indexLabel } : {}),
+        ...(pageLabel ? { pageLabel } : {}),
       };
     });
 
@@ -286,28 +294,121 @@ export async function deleteBookFromDb(bookId: string): Promise<void> {
 }
 
 const CHAPTER_HEADING_RE =
-  /^(?:(?:chapter|ch\.?|lesson|unit|part|story|section)\s*(?:\d+|[ivxlcdm]+)(?=$|[\s:.\-–—।|,])|(?:अध्याय|पाठ|इकाई|कहानी|भाग|प्रकरण|सर्ग|खंड)\s*(?:[\d०-९]+|एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस)(?=$|[\s:.\-–—।|,])|第\s*[\d一二三四五六七八九十百]+\s*[章课課節节回])(?:[\s:.\-–—।|].*)?$/i;
+  /^(?:(?:chapter|ch\.?|lesson|unit|part|story|section)\s*(?:\d+|[ivxlcdm]+)(?=$|[\s:.\-–—।|,])|(?:अध्याय|पाठ|इकाई|कहानी|भाग|प्रकरण|सर्ग|खंड|धडा|प्रकरण|અધ્યાય|પ્રકરણ|વાર્તા|પાઠ|ભાગ|એકમ)\s*(?:[\d०-९૦-૯]+|एक|दो|तीन|चार|पाँच|पांच|छह|सात|आठ|नौ|दस)(?=$|[\s:.\-–—।|,])|第\s*[\d一二三四五六七八九十百]+\s*[章课課節节回])(?:[\s:.\-–—।|].*)?$/i;
+
+const PAGE_MARKER_LINE_RE =
+  /^(?:page|pg\.?|p\.?|पेज|पृष्ठ(?:\s*(?:सं\.?|संख्या))?|पन्ना|પૃષ્ઠ|પેજ|પાનું)\s*[:.\-–—]?\s*([\d०-९૦-૯]+(?:\s*[-–—toसे]\s*[\d०-९૦-૯]+)?)\s*(?:\/\s*[\d०-९૦-૯]+)?\s*$/i;
+
+const PAGE_INLINE_RE =
+  /(?:\(|\[|,|—|–|-|\|)\s*(?:page|pg\.?|p\.?|पेज|पृष्ठ(?:\s*(?:सं\.?|संख्या))?|पन्ना|પૃષ્ઠ|પેજ|પાનું)\s*[:.\-–—]?\s*([\d०-९૦-૯]+(?:\s*[-–—]\s*[\d०-९૦-૯]+)?)\s*(?:\)|\])?/i;
 
 const HEADING_SEPARATOR_RE = /[:\-–—।|]/;
 const SENTENCE_END_RE = /[.।?!]\s*$/;
-
 const MANUAL_DIVIDER_RE = /^\s*-{3,}\s*$/;
 
-function deriveShortTitle(text: string, fallbackIndex: number): string {
-  const firstNonEmpty = text
+export function normalizePageDigits(raw: string): string {
+  return raw
+    .replace(/[०-९]/g, (d) => String(d.charCodeAt(0) - 0x0966))
+    .replace(/[૦-૯]/g, (d) => String(d.charCodeAt(0) - 0x0ae6));
+}
+
+function stripHeadingDecoration(line: string): string {
+  return line
+    .trim()
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^[•*]\s+/, '')
+    .replace(/^\*{1,2}(.+?)\*{1,2}$/, '$1')
+    .replace(/^__(.+?)__$/, '$1')
+    .trim();
+}
+
+export function isStandalonePageMarker(line: string): boolean {
+  const clean = stripHeadingDecoration(line);
+  return Boolean(clean && PAGE_MARKER_LINE_RE.test(clean));
+}
+
+/**
+ * Extracts a clean printed page number or range (e.g. "14" or "14-18") from pasted chapter text.
+ * Checks standalone page lines ("Page 14", "पेज 14", "पृष्ठ 14", "પૃષ્ઠ 14") and heading suffixes
+ * like "Chapter 1 (Page 14)".
+ */
+export function extractPageLabelFromText(text: string): string | undefined {
+  const lines = text.split(/\r?\n/);
+  const foundPages: number[] = [];
+  let explicitRange: string | undefined;
+
+  for (const rawLine of lines) {
+    const clean = stripHeadingDecoration(rawLine);
+    if (!clean) continue;
+
+    const lineMatch = PAGE_MARKER_LINE_RE.exec(clean);
+    if (lineMatch && lineMatch[1]) {
+      const norm = normalizePageDigits(lineMatch[1]).replace(/\s*(?:to|से|–|—)\s*/gi, '-').replace(/\s+/g, '');
+      if (norm.includes('-')) {
+        explicitRange = norm;
+      } else {
+        const n = Number(norm);
+        if (Number.isFinite(n) && n > 0 && n < 100000) foundPages.push(n);
+      }
+      continue;
+    }
+
+    if (clean.length <= 100) {
+      const inlineMatch = PAGE_INLINE_RE.exec(clean);
+      if (inlineMatch && inlineMatch[1] && !explicitRange && foundPages.length === 0) {
+        const norm = normalizePageDigits(inlineMatch[1]).replace(/\s*(?:–|—)\s*/g, '-').replace(/\s+/g, '');
+        if (norm.includes('-')) {
+          explicitRange = norm;
+        } else {
+          const n = Number(norm);
+          if (Number.isFinite(n) && n > 0 && n < 100000) foundPages.push(n);
+        }
+      }
+    }
+  }
+
+  if (foundPages.length >= 2) {
+    const min = Math.min(...foundPages);
+    const max = Math.max(...foundPages);
+    return min === max ? String(min) : `${min}-${max}`;
+  }
+  if (explicitRange) return explicitRange;
+  if (foundPages.length === 1) return String(foundPages[0]);
+  return undefined;
+}
+
+/**
+ * Returns the next non-duplicate chapter index number (max existing numeric index + 1).
+ */
+export function nextChapterIndexNumber(chapters: BookChapter[]): number {
+  let maxNum = 0;
+  chapters.forEach((ch, idx) => {
+    const raw = ch.indexLabel ? normalizePageDigits(ch.indexLabel.trim()) : '';
+    const match = /^(\d+)/.exec(raw);
+    const n = match ? Number(match[1]) : idx + 1;
+    if (Number.isFinite(n) && n > maxNum) maxNum = n;
+  });
+  return maxNum + 1;
+}
+
+export function deriveShortTitleFromText(text: string, fallbackIndex: number): string {
+  const cleanLines = text
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find(Boolean);
-  if (!firstNonEmpty) return `अध्याय ${fallbackIndex}`;
-  const clean = firstNonEmpty.replace(/\s+/g, ' ').trim();
+    .map((l) => stripHeadingDecoration(l))
+    .filter(Boolean);
+  // Skip standalone page marker lines like "Page 14" when picking a chapter title
+  const best = cleanLines.find((l) => !PAGE_MARKER_LINE_RE.test(l)) || cleanLines[0];
+  if (!best) return `अध्याय ${fallbackIndex}`;
+  const clean = best.replace(/\s+/g, ' ').trim();
   return clean.length > 64 ? `${clean.slice(0, 64)}...` : clean;
 }
 
 /**
  * Splits pasted notepad-style book text into clean ordered chapters:
  * 1) If manual `---` divider lines are present, splits strictly on them.
- * 2) Otherwise detects standalone chapter heading lines (e.g., Chapter 1, Lesson 2, अध्याय 1).
+ * 2) Otherwise detects standalone chapter heading lines (English, Hindi, Gujarati, Marathi, CJK).
  * 3) If neither is found, safely preserves the full text as 1 chapter without dropping anything.
+ * Also auto-detects printed page numbers/ranges ("Page 14", "पेज 14", "पृष्ठ 14", "પૃષ્ઠ 14").
  */
 export function splitBookTextIntoChapters(
   rawInput: string,
@@ -335,21 +436,27 @@ export function splitBookTextIntoChapters(
     const tail = buf.join('\n').trim();
     if (tail) sections.push(tail);
 
-    return sections.map((sec, idx) => ({
-      title: deriveShortTitle(sec, idx + 1),
-      rawText: sec,
-    }));
+    if (sections.length > 0) {
+      return sections.map((sec, idx) => {
+        const pageLabel = extractPageLabelFromText(sec);
+        return {
+          title: deriveShortTitleFromText(sec, idx + 1),
+          rawText: sec,
+          ...(pageLabel ? { pageLabel } : {}),
+        };
+      });
+    }
   }
 
   // Mode 2: detect standalone chapter headings
   const headingIndices: number[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (!trimmed || trimmed.length > 90) continue;
-    if (!CHAPTER_HEADING_RE.test(trimmed)) continue;
+    const cleaned = stripHeadingDecoration(lines[i]);
+    if (!cleaned || cleaned.length > 95) continue;
+    if (!CHAPTER_HEADING_RE.test(cleaned)) continue;
     // Skip ordinary prose sentences like "Chapter 1 was very interesting and taught us honesty."
-    const wordCount = trimmed.split(/\s+/).length;
-    if (wordCount > 5 && SENTENCE_END_RE.test(trimmed) && !HEADING_SEPARATOR_RE.test(trimmed)) {
+    const wordCount = cleaned.split(/\s+/).length;
+    if (wordCount > 5 && SENTENCE_END_RE.test(cleaned) && !HEADING_SEPARATOR_RE.test(cleaned)) {
       continue;
     }
     headingIndices.push(i);
@@ -358,25 +465,41 @@ export function splitBookTextIntoChapters(
   if (headingIndices.length >= 1) {
     const drafts: SplitChapterDraft[] = [];
 
-    // Preserve any preface/intro before the first heading if non-empty
-    const preface = lines.slice(0, headingIndices[0]).join('\n').trim();
-    if (preface.length >= 12) {
+    // Preserve preface/intro before the first heading (if it isn't just a lone "Page 14" marker)
+    const firstStart = headingIndices[0];
+    const prefaceLines = lines.slice(0, firstStart);
+    const prefaceRaw = prefaceLines.join('\n').trim();
+    const prefaceNonPage = prefaceLines.some((l) => {
+      const c = stripHeadingDecoration(l);
+      return Boolean(c && !PAGE_MARKER_LINE_RE.test(c));
+    });
+    const leadingPageLabel =
+      !prefaceNonPage && prefaceRaw ? extractPageLabelFromText(prefaceRaw) : undefined;
+
+    if (prefaceNonPage && prefaceRaw.length >= 12) {
+      const pageLabel = extractPageLabelFromText(prefaceRaw);
       drafts.push({
-        title: deriveShortTitle(preface, 1),
-        rawText: preface,
+        title: deriveShortTitleFromText(prefaceRaw, 1),
+        rawText: prefaceRaw,
+        ...(pageLabel ? { pageLabel } : {}),
       });
     }
 
     for (let h = 0; h < headingIndices.length; h++) {
       const start = headingIndices[h];
       const end = h + 1 < headingIndices.length ? headingIndices[h + 1] : lines.length;
-      const headingLine = lines[start].trim().slice(0, 80);
+      const headingLine = stripHeadingDecoration(lines[start]).slice(0, 90);
       const bodyLines = lines.slice(start + 1, end).join('\n').trim();
-      const fullText = bodyLines ? `${headingLine}\n\n${bodyLines}` : headingLine;
+      const rawPrefix = h === 0 && leadingPageLabel ? `${prefaceRaw}\n` : '';
+      const fullText = bodyLines
+        ? `${rawPrefix}${headingLine}\n\n${bodyLines}`
+        : `${rawPrefix}${headingLine}`;
       if (fullText.trim()) {
+        const pageLabel = extractPageLabelFromText(fullText);
         drafts.push({
           title: headingLine || `अध्याय ${drafts.length + 1}`,
-          rawText: fullText,
+          rawText: fullText.trim(),
+          ...(pageLabel ? { pageLabel } : {}),
         });
       }
     }
@@ -386,12 +509,14 @@ export function splitBookTextIntoChapters(
     }
   }
 
-  // Mode 3: safe single chapter fallback
-  const fallback = singleFallbackTitle.trim() || deriveShortTitle(normalized, 1);
+  // Mode 3: safe single chapter fallback (keeps multi-page chapter together with page range!)
+  const pageLabel = extractPageLabelFromText(normalized);
+  const fallback = singleFallbackTitle.trim() || deriveShortTitleFromText(normalized, 1);
   return [
     {
       title: fallback,
       rawText: normalized,
+      ...(pageLabel ? { pageLabel } : {}),
     },
   ];
 }
