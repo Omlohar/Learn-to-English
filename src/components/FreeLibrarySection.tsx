@@ -195,6 +195,53 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
     []
   );
 
+  const MAX_SINGLE_CHAPTER_CHARS = 18_000;
+
+  const buildSafeChapterDrafts = useCallback((rawText: string, bookTitle: string): SplitChapterDraft[] => {
+    const rawDrafts = splitBookTextIntoChapters(rawText, bookTitle);
+    const out: SplitChapterDraft[] = [];
+    for (const draft of rawDrafts) {
+      if (draft.rawText.length <= MAX_SINGLE_CHAPTER_CHARS) {
+        out.push({ ...draft, indexLabel: String(out.length + 1) });
+        continue;
+      }
+      const paras = draft.rawText.split(/\n{2,}/);
+      let chunk = '';
+      let partNum = 1;
+      for (const p of paras) {
+        const nextLen = chunk ? chunk.length + 2 + p.length : p.length;
+        if (chunk && nextLen > MAX_SINGLE_CHAPTER_CHARS) {
+          out.push({
+            title: `${draft.title} (Part ${partNum})`.slice(0, 90),
+            rawText: chunk.trim(),
+            indexLabel: String(out.length + 1),
+          });
+          chunk = p;
+          partNum += 1;
+        } else {
+          chunk = chunk ? `${chunk}\n\n${p}` : p;
+        }
+      }
+      if (chunk.trim()) {
+        out.push({
+          title: (partNum > 1 ? `${draft.title} (Part ${partNum})` : draft.title).slice(0, 90),
+          rawText: chunk.trim(),
+          indexLabel: String(out.length + 1),
+        });
+      }
+    }
+    return out;
+  }, []);
+
+  const pickBookCategory = (item: FreeLibraryItem): string =>
+    item.source === 'poetry'
+      ? 'स्टोरी / कहानी'
+      : item.lang === 'sa'
+        ? 'संस्कृत'
+        : item.lang === 'en'
+          ? 'अंग्रेजी'
+          : 'पढ़ाई / अध्याय';
+
   const handleReadNow = async (item: FreeLibraryItem) => {
     const key = `read:${item.source}:${item.id}`;
     setBusyItemKey(key);
@@ -202,13 +249,22 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
     setNotice(null);
     try {
       const data = await resolveItemText(item);
+      // Full novels (> 22k chars) would freeze mobile translators if rendered in one page.
+      // Auto-split into fast chapters, save offline in My Books, and open Chapter 1 right away.
+      if (data.text.length > 22_000 && onOpenBook) {
+        const drafts = buildSafeChapterDrafts(data.text, data.title);
+        const created = onCreateBook(data.title, data.sourceLang, drafts, pickBookCategory(item));
+        onOpenBook(created.id);
+        return;
+      }
       onReadText(data.title, data.text, data.sourceLang);
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : '';
       setErrorMsg(
         uiMsg(
-          'Plain text could not be loaded for this item. Try another entry.',
-          'આ પુસ્તકનું સાદું ટેક્સ્ટ લોડ થઈ શક્યું નથી. બીજું પસંદ કરો.',
-          'इस आइटम का साफ़ टेक्स्ट लोड नहीं हो सका। कृपया कोई दूसरा चुनें।'
+          `Plain text could not be loaded for this item${detail ? ` (${detail})` : ''}. Try another entry or OpenLib.`,
+          `આ પુસ્તકનું સાદું ટેક્સ્ટ લોડ થઈ શક્યું નથી. બીજું પસંદ કરો.`,
+          `इस आइटम का साफ़ टेक्स्ट लोड नहीं हो सका। कृपया कोई दूसरा चुनें या OpenLib आज़माएँ।`
         )
       );
     } finally {
@@ -223,20 +279,8 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
     setNotice(null);
     try {
       const data = await resolveItemText(item);
-      const rawDrafts = splitBookTextIntoChapters(data.text, data.title);
-      const drafts: SplitChapterDraft[] = rawDrafts.map((d, idx) => ({
-        ...d,
-        indexLabel: String(idx + 1),
-      }));
-      const category =
-        item.source === 'poetry'
-          ? 'स्टोरी / कहानी'
-          : item.lang === 'sa'
-            ? 'संस्कृत'
-            : item.lang === 'en'
-              ? 'अंग्रेजी'
-              : 'पढ़ाई / अध्याय';
-      const created = onCreateBook(data.title, data.sourceLang, drafts, category);
+      const drafts = buildSafeChapterDrafts(data.text, data.title);
+      const created = onCreateBook(data.title, data.sourceLang, drafts, pickBookCategory(item));
       const truncNoteEn = data.truncated ? ' (first large part saved for smooth speed)' : '';
       const truncNoteGu = data.truncated ? ' (પ્રથમ મોટો ભાગ સેવ થયો છે)' : '';
       const truncNoteHi = data.truncated ? ' (पहला बड़ा हिस्सा सेव हुआ है ताकि फोन तेज़ चले)' : '';
@@ -442,7 +486,7 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
             </p>
           </div>
         ) : displayedItems.length === 0 ? (
-          <div className="py-10 text-center space-y-1.5">
+          <div className="py-8 text-center space-y-2.5">
             <BookOpen className="mx-auto h-8 w-8 text-slate-300" />
             <p className="text-xs font-semibold text-slate-700">
               {source === 'offline'
@@ -451,14 +495,41 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
                     'આ ભાષામાં ઓફલાઇન પાઠ નથી.',
                     'इस भाषा में अभी कोई ऑफ़लाइन पाठ नहीं है।'
                   )
-                : hasSearchedOnline
-                  ? uiMsg('No results found.', 'કોઈ પરિણામ મળ્યું નથી.', 'कोई परिणाम नहीं मिला।')
-                  : uiMsg(
-                      'Switch to Offline tab or go Online to browse free books.',
-                      'ઓફલાઇન ટેબ જુઓ અથવા ઓનલાઇન ચાલુ કરો.',
-                      'ऑफ़लाइन टैब खोलें या ऑनलाइन जाकर किताबें देखें।'
-                    )}
+                : errorMsg
+                  ? uiMsg(
+                      'Could not load books right now.',
+                      'હમણાં પુસ્તકો લોડ થઈ શક્યા નથી.',
+                      'अभी किताबें लोड नहीं हो सकीं।'
+                    )
+                  : hasSearchedOnline
+                    ? uiMsg('No results found.', 'કોઈ પરિણામ મળ્યું નથી.', 'कोई परिणाम नहीं मिला।')
+                    : uiMsg(
+                        'Switch to Offline tab or go Online to browse free books.',
+                        'ઓફલાઇન ટેબ જુઓ અથવા ઓનલાઇન ચાલુ કરો.',
+                        'ऑफ़लाइन टैब खोलें या ऑनलाइन जाकर किताबें देखें।'
+                      )}
             </p>
+            {source !== 'offline' && errorMsg && (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void runOnlineSearch(source, lang, query)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-blue-800"
+                >
+                  {uiMsg('Retry', 'ફરી પ્રયાસ', 'दोबारा कोशिश करें')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSource('offline');
+                    setErrorMsg('');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                >
+                  {uiMsg('Open Offline', 'ઓફલાઇન ખોલો', 'ऑफ़लाइन पाठ खोलें')}
+                </button>
+              </div>
+            )}
             {source === 'offline' && lang !== 'all' && (
               <button
                 type="button"

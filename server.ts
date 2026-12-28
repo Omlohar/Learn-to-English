@@ -290,6 +290,19 @@ async function startServer() {
       .slice(0, MAX_LIB_RETURN_CHARS);
   }
 
+  function cleanWikiParsedHtml(html: string): string {
+    const stripped = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<div[^>]*id=["']headerContainer["'][\s\S]*?<\/div>\s*<\/div>/gi, ' ')
+      .replace(/<table[\s\S]*?<\/table>/gi, ' ')
+      .replace(/<sup[^>]*class=["'][^"']*reference[^"']*["'][\s\S]*?<\/sup>/gi, '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\n\n')
+      .replace(/<[^>]+>/g, ' ');
+    return cleanPlainText(decodeXmlEntities(stripped));
+  }
+
   app.get('/api/library/search', async (req, res) => {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     if (isRateLimited(clientIp)) {
@@ -310,59 +323,95 @@ async function startServer() {
     }
 
     if (source === 'gutenberg') {
+      // For non-English browsing with empty query, prefer Gutendex language filter first
+      // (OPDS query="hi" / "mr" matches English substrings like "Mr.")
+      const tryOpdsFirst = lang === 'en' || q.length > 0;
+      if (tryOpdsFirst) {
+        const opdsUrl = new URL('https://www.gutenberg.org/ebooks/search.opds/');
+        opdsUrl.searchParams.set('query', q || 'stories');
+        const opdsFetched = await safeFetchUpstream(opdsUrl.href, ['gutenberg.org'], 1024 * 1024, 6500);
+        if (opdsFetched.ok) {
+          const items = parseGutenbergOpdsEntries(opdsFetched.text, lang);
+          if (items.length > 0) {
+            setLibCache(cacheKey, { items }, 5 * 60_000);
+            res.setHeader('Cache-Control', 'public, max-age=300');
+            res.status(200).json({ items });
+            return;
+          }
+        }
+      }
+
+      // Fallback: Gutendex catalog API
       const apiUrl = new URL('https://gutendex.com/books/');
       if (q) apiUrl.searchParams.set('search', q);
       if (ALLOWED_WIKI_LANGS.has(lang)) {
         apiUrl.searchParams.set('languages', lang);
       }
-      const fetched = await safeFetchUpstream(apiUrl.href, ['gutendex.com'], MAX_LIB_BYTES, 3500);
-      if (fetched.ok) {
-        try {
-          const data = JSON.parse(fetched.text) as {
-            results?: Array<{
-              id: number;
-              title: string;
-              authors?: Array<{ name: string }>;
-              languages?: string[];
-              subjects?: string[];
-              formats?: Record<string, string>;
-            }>;
-          };
-          const items = (data.results || [])
-            .filter((b) => {
-              const fmts = b.formats || {};
-              return Object.keys(fmts).some((k) => k.startsWith('text/plain'));
-            })
-            .slice(0, 18)
-            .map((b) => ({
-              id: String(b.id),
-              source: 'gutenberg',
-              title: String(b.title || '').slice(0, 140),
-              author: (b.authors || []).map((a) => a.name).slice(0, 2).join(', '),
-              lang: b.languages?.[0] || lang,
-              meta: (b.subjects || []).slice(0, 2).join(' · ').slice(0, 100),
-            }));
-          setLibCache(cacheKey, { items }, 5 * 60_000);
-          res.setHeader('Cache-Control', 'public, max-age=300');
-          res.status(200).json({ items });
-          return;
-        } catch {
-          // fall through to official Project Gutenberg OPDS catalog
+      const fetched = await safeFetchUpstream(apiUrl.href, ['gutendex.com'], MAX_LIB_BYTES, 4500);
+      if (!fetched.ok) {
+        const LANG_NAMES: Record<string, string> = {
+          hi: 'hindi',
+          sa: 'sanskrit',
+          mr: 'marathi',
+          gu: 'gujarati',
+          ne: 'nepali',
+          es: 'spanish',
+          fr: 'french',
+          de: 'german',
+          ru: 'russian',
+          ar: 'arabic',
+          ja: 'japanese',
+        };
+        if (LANG_NAMES[lang] && !q) {
+          const opdsLangUrl = new URL('https://www.gutenberg.org/ebooks/search.opds/');
+          opdsLangUrl.searchParams.set('query', LANG_NAMES[lang]);
+          const opdsLangResp = await safeFetchUpstream(opdsLangUrl.href, ['gutenberg.org'], 1024 * 1024, 6500);
+          if (opdsLangResp.ok) {
+            const items = parseGutenbergOpdsEntries(opdsLangResp.text, lang);
+            if (items.length > 0) {
+              setLibCache(cacheKey, { items }, 5 * 60_000);
+            }
+            res.setHeader('Cache-Control', 'public, max-age=300');
+            res.status(200).json({ items });
+            return;
+          }
         }
-      }
-
-      // Fallback: Official Project Gutenberg OPDS Atom catalog (fast and reliable)
-      const opdsUrl = new URL('https://www.gutenberg.org/ebooks/search.opds/');
-      opdsUrl.searchParams.set('query', q || (ALLOWED_WIKI_LANGS.has(lang) && lang !== 'en' ? lang : 'stories'));
-      const opdsFetched = await safeFetchUpstream(opdsUrl.href, ['gutenberg.org'], 1024 * 1024, 8000);
-      if (!opdsFetched.ok) {
         res.status(502).json({ error: 'Project Gutenberg unavailable right now' });
         return;
       }
-      const items = parseGutenbergOpdsEntries(opdsFetched.text, lang);
-      setLibCache(cacheKey, { items }, 5 * 60_000);
-      res.setHeader('Cache-Control', 'public, max-age=300');
-      res.status(200).json({ items });
+      try {
+        const data = JSON.parse(fetched.text) as {
+          results?: Array<{
+            id: number;
+            title: string;
+            authors?: Array<{ name: string }>;
+            languages?: string[];
+            subjects?: string[];
+            formats?: Record<string, string>;
+          }>;
+        };
+        const items = (data.results || [])
+          .filter((b) => {
+            const fmts = b.formats || {};
+            return Object.keys(fmts).some((k) => k.startsWith('text/plain'));
+          })
+          .slice(0, 18)
+          .map((b) => ({
+            id: String(b.id),
+            source: 'gutenberg',
+            title: String(b.title || '').slice(0, 140),
+            author: (b.authors || []).map((a) => a.name).slice(0, 2).join(', '),
+            lang: b.languages?.[0] || lang,
+            meta: (b.subjects || []).slice(0, 2).join(' · ').slice(0, 100),
+          }));
+        if (items.length > 0) {
+          setLibCache(cacheKey, { items }, 5 * 60_000);
+        }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.status(200).json({ items });
+      } catch {
+        res.status(502).json({ error: 'Invalid response from Gutenberg' });
+      }
       return;
     }
 
@@ -391,8 +440,13 @@ async function startServer() {
       }
       try {
         const data = JSON.parse(fetched.text) as {
+          error?: { code?: string; info?: string };
           query?: { search?: Array<{ pageid: number; title: string; snippet?: string }> };
         };
+        if (data.error) {
+          res.status(502).json({ error: `${source} is busy right now` });
+          return;
+        }
         const items = (data.query?.search || []).slice(0, 16).map((row) => ({
           id: row.title,
           source,
@@ -401,6 +455,9 @@ async function startServer() {
           lang,
           meta: (row.snippet || '').replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').slice(0, 120),
         }));
+        if (items.length > 0) {
+          setLibCache(cacheKey, { items }, 5 * 60_000);
+        }
         res.setHeader('Cache-Control', 'public, max-age=300');
         res.status(200).json({ items });
       } catch {
@@ -565,17 +622,49 @@ async function startServer() {
           const pages = Object.values(data.query?.pages || {});
           const first = pages[0];
           const txt = cleanPlainText(first?.extract || '');
-          if (!txt) {
-            res.status(404).json({ error: 'No readable text found on this page' });
+          if (txt) {
+            const payload = { text: txt, title: first?.title || id };
+            setLibCache(textCacheKey, payload, 30 * 60_000);
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+            res.status(200).json(payload);
             return;
           }
-          const payload = { text: txt, title: first?.title || id };
-          setLibCache(textCacheKey, payload, 30 * 60_000);
-          res.setHeader('Cache-Control', 'public, max-age=3600');
-          res.status(200).json(payload);
         } catch {
           res.status(502).json({ error: 'Invalid response from Wiki' });
+          return;
         }
+
+        // Wikisource fallback: many stories are transcluded via <pages/> so prop=extracts is empty
+        if (source === 'wikisource') {
+          const parseUrl = new URL(`https://${domain}/w/api.php`);
+          parseUrl.searchParams.set('action', 'parse');
+          parseUrl.searchParams.set('page', id);
+          parseUrl.searchParams.set('prop', 'text');
+          parseUrl.searchParams.set('redirects', '1');
+          parseUrl.searchParams.set('format', 'json');
+          parseUrl.searchParams.set('utf8', '1');
+          const parsedResp = await safeFetchUpstream(parseUrl.href, ['wikisource.org'], MAX_LIB_BYTES);
+          if (parsedResp.ok) {
+            try {
+              const pData = JSON.parse(parsedResp.text) as {
+                parse?: { title?: string; text?: { '*'?: string } };
+              };
+              const rawHtml = pData.parse?.text?.['*'] || '';
+              const cleanedTxt = cleanWikiParsedHtml(rawHtml);
+              if (cleanedTxt.length >= 40) {
+                const payload = { text: cleanedTxt, title: pData.parse?.title || id };
+                setLibCache(textCacheKey, payload, 30 * 60_000);
+                res.setHeader('Cache-Control', 'public, max-age=3600');
+                res.status(200).json(payload);
+                return;
+              }
+            } catch {
+              // fall through to 404
+            }
+          }
+        }
+
+        res.status(404).json({ error: 'No readable text found on this page' });
         return;
       }
 
