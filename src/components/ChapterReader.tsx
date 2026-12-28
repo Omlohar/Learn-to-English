@@ -222,7 +222,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     pause,
     resume,
     stop,
-  } = useOfflineSpeech(preferOnline, targetLang, sourceLang);
+  } = useOfflineSpeech(preferOnline, targetLang, sourceLang, uiLang);
 
   const offlineParagraphs: TranslatedParagraph[] = useMemo(() => {
     const blocks = splitIntoParagraphsForSource(rawText, sourceLang);
@@ -2095,8 +2095,16 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
                                         <span
                                           title={
                                             isPaused
-                                              ? 'यहाँ रोका गया है — यहीं से आगे सुनें'
-                                              : 'यहाँ से पढ़ना शुरू किया है'
+                                              ? uiMsg(
+                                                  'Paused here — tap Resume Here to continue',
+                                                  'અહીં રોકાયું છે — અહીંથી આગળ સાંભળો',
+                                                  'यहाँ रोका गया है — यहीं से आगे सुनें'
+                                                )
+                                              : uiMsg(
+                                                  'Reading started here',
+                                                  'અહીંથી વાંચવાનું શરૂ કર્યું',
+                                                  'यहाँ से पढ़ना शुरू किया है'
+                                                )
                                           }
                                           className={`inline-block self-center mr-1 h-2 w-2 rounded-full ring-2 ${
                                             isPaused

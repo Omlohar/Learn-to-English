@@ -11,6 +11,7 @@ import {
 } from '../hooks/useLocalLibrary';
 import { useOfflineSpeech } from '../hooks/useOfflineSpeech';
 import { useUiLang } from '../engine/uiLang';
+import { FreeLibrarySection } from './FreeLibrarySection';
 import { MyBooksSection } from './MyBooksSection';
 
 interface LibraryAndVocabProps {
@@ -44,6 +45,11 @@ interface LibraryAndVocabProps {
   onToggleBookChapterCompleted: (bookId: string, chapterId: string) => void;
   onOpenBookChapter: (bookId: string, chapterId: string) => void;
   onOpenChapter: (chapter: SavedChapter) => void;
+  onReadFreeLibraryText?: (
+    title: string,
+    rawText: string,
+    sourceLang: import('../engine/languages').SourceLangCode
+  ) => void;
   onDeleteChapter: (id: string) => void;
   onRemoveWord: (word: SavedWord) => void;
   onExportBackup?: () => LibraryBackupPayload;
@@ -69,6 +75,7 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
   onToggleBookChapterCompleted,
   onOpenBookChapter,
   onOpenChapter,
+  onReadFreeLibraryText,
   onDeleteChapter,
   onRemoveWord,
   onExportBackup,
@@ -77,10 +84,10 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
   targetLang = 'hi',
 }) => {
   const { uiLang, t } = useUiLang();
-  const { speakWord } = useOfflineSpeech(preferOnline, targetLang);
+  const { speakWord } = useOfflineSpeech(preferOnline, targetLang, 'en', uiLang);
   const langInfo = getTargetLanguage(targetLang);
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const [tab, setTab] = useState<'books' | 'chapters' | 'words'>('books');
+  const [tab, setTab] = useState<'books' | 'free' | 'chapters' | 'words'>('books');
   const [quizIndex, setQuizIndex] = useState(0);
   const [showAnswer, setShowAnswer] = useState(false);
   const [backupNotice, setBackupNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -132,7 +139,13 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         const res = onImportBackup(reader.result);
-        setBackupNotice({ ok: res.ok, text: res.messageHi });
+        const localizedMsg =
+          uiLang === 'en'
+            ? res.messageEn || res.messageHi
+            : uiLang === 'gu'
+              ? res.messageGu || res.messageHi
+              : res.messageHi;
+        setBackupNotice({ ok: res.ok, text: localizedMsg });
       }
     };
     reader.onerror = () => {
@@ -206,11 +219,11 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
       )}
 
       {/* Compact Segmented Tabs */}
-      <div className="shrink-0 grid grid-cols-3 gap-1 rounded-xl bg-slate-200/80 p-0.5">
+      <div className="shrink-0 grid grid-cols-4 gap-1 rounded-xl bg-slate-200/80 p-0.5">
         <button
           type="button"
           onClick={() => setTab('books')}
-          className={`rounded-lg py-1.5 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
+          className={`rounded-lg py-1.5 px-1 text-[10px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
             tab === 'books' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
@@ -218,8 +231,17 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
         </button>
         <button
           type="button"
+          onClick={() => setTab('free')}
+          className={`rounded-lg py-1.5 px-1 text-[10px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
+            tab === 'free' ? 'bg-white text-emerald-800 shadow-xs' : 'text-slate-600'
+          }`}
+        >
+          {t.tabFreeLib}
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('chapters')}
-          className={`rounded-lg py-1.5 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
+          className={`rounded-lg py-1.5 px-1 text-[10px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
             tab === 'chapters' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
@@ -228,13 +250,39 @@ export const LibraryAndVocab: React.FC<LibraryAndVocabProps> = ({
         <button
           type="button"
           onClick={() => setTab('words')}
-          className={`rounded-lg py-1.5 text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
+          className={`rounded-lg py-1.5 px-1 text-[10px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
             tab === 'words' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
           }`}
         >
           {t.tabWords} ({savedWords.length})
         </button>
       </div>
+
+      {/* 100% Free Public Library */}
+      {tab === 'free' && (
+        <FreeLibrarySection
+          preferOnline={preferOnline}
+          onReadText={(title, rawText, sourceLang) => {
+            if (onReadFreeLibraryText) {
+              onReadFreeLibraryText(title, rawText, sourceLang);
+            } else {
+              onOpenChapter({
+                id: `free-${Date.now()}`,
+                title,
+                rawText,
+                createdAt: '',
+                source: 'text',
+                sourceLang,
+              });
+            }
+          }}
+          onCreateBook={onCreateBook}
+          onOpenBook={(bookId) => {
+            onSelectBookId(bookId);
+            setTab('books');
+          }}
+        />
+      )}
 
       {/* My Books (Notepad-style bookshelf) */}
       {tab === 'books' && (

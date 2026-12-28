@@ -100,6 +100,7 @@ export interface UiStrings {
   backupSave: string;
   backupAdd: string;
   tabBooks: string;
+  tabFreeLib: string;
   tabLessons: string;
   tabWords: string;
   noChaptersTitle: string;
@@ -300,6 +301,7 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     backupSave: 'Save',
     backupAdd: 'Import',
     tabBooks: 'Books',
+    tabFreeLib: 'Free Lib',
     tabLessons: 'Saved',
     tabWords: 'Words',
     noChaptersTitle: 'No saved lessons yet',
@@ -504,6 +506,7 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     backupSave: 'સેવ',
     backupAdd: 'ઉમેરો',
     tabBooks: 'પુસ્તકો',
+    tabFreeLib: 'મફત',
     tabLessons: 'સાચવેલા',
     tabWords: 'શબ્દો',
     noChaptersTitle: 'હજી કોઈ પાઠ સાચવ્યો નથી',
@@ -708,6 +711,7 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     backupSave: 'सेव',
     backupAdd: 'जोड़ें',
     tabBooks: 'किताबें',
+    tabFreeLib: 'मुफ़्त',
     tabLessons: 'पाठ',
     tabWords: 'शब्द',
     noChaptersTitle: 'अभी कोई पाठ सहेजा नहीं गया है',

@@ -231,12 +231,9 @@ export default function App() {
     if (res.ok && addedBooksCount > 0) {
       return {
         ...res,
-        messageHi:
-          uiLang === 'en'
-            ? `Backup merged: ${addedBooksCount} new books, ${res.addedChapters} lessons and ${res.addedWords} words added.`
-            : uiLang === 'gu'
-              ? `બેકઅપ ઉમેરાયું: ${addedBooksCount} નવા પુસ્તકો, ${res.addedChapters} પાઠ અને ${res.addedWords} શબ્દો ઉમેરાયા.`
-              : `बैकअप जुड़ गया: ${addedBooksCount} नई किताबें, ${res.addedChapters} नए पाठ और ${res.addedWords} नए शब्द जोड़े गए।`,
+        messageEn: `Backup merged: ${addedBooksCount} new books, ${res.addedChapters} lessons and ${res.addedWords} words added.`,
+        messageGu: `બેકઅપ ઉમેરાયું: ${addedBooksCount} નવા પુસ્તકો, ${res.addedChapters} પાઠ અને ${res.addedWords} શબ્દો ઉમેરાયા.`,
+        messageHi: `बैकअप जुड़ गया: ${addedBooksCount} नई किताबें, ${res.addedChapters} नए पाठ और ${res.addedWords} नए शब्द जोड़े गए।`,
       };
     }
     return res;
@@ -565,6 +562,9 @@ export default function App() {
                 preferOnline={effectiveOnline}
                 targetLang={targetLang}
                 onOpenChapter={handleOpenSavedChapter}
+                onReadFreeLibraryText={(title, rawText, sourceLang) => {
+                  handleChapterReady(title, rawText, 'text', sourceLang);
+                }}
                 onDeleteChapter={deleteChapter}
                 onRemoveWord={(item) => toggleSaveWord(item)}
                 onExportBackup={handleExportFullBackup}

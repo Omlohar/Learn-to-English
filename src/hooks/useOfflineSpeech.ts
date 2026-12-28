@@ -22,6 +22,7 @@ import {
   unlockOnlineAudio,
 } from '../engine/onlineTts';
 import { wordToDevanagari } from '../engine/phonetics';
+import { UiLang } from '../engine/uiLang';
 
 function isOnlineEnVoiceId(name: string): boolean {
   return name === ONLINE_EN_IN_VOICE_ID || name === ONLINE_EN_US_VOICE_ID;
@@ -66,10 +67,16 @@ export interface SentenceRange {
 export function useOfflineSpeech(
   preferOnlineVoice = false,
   targetLang: TargetLangCode = 'hi',
-  sourceLang: SourceLangCode = 'en'
+  sourceLang: SourceLangCode = 'en',
+  uiLang: UiLang = 'en'
 ) {
+  const uiMsg = useCallback(
+    (en: string, gu: string, hi: string) => (uiLang === 'en' ? en : uiLang === 'gu' ? gu : hi),
+    [uiLang]
+  );
   const langInfo = getTargetLanguage(targetLang);
   const srcInfo = getSourceLanguage(sourceLang);
+  const targetDisplayName = uiLang === 'en' ? langInfo.nativeName : langInfo.labelHi;
   const canUseOnlineTargetTts = Boolean(langInfo.onlineTtsCode);
   const effectiveSourceOnlineTtsCode: string | null =
     sourceLang === 'en'
@@ -164,13 +171,17 @@ export function useOfflineSpeech(
       setVoiceBoostLevel(level);
       if (level > 1 && !preferOnlineVoice) {
         setAudioNotice(
-          'वॉइस बूस्टर केवल ऑनलाइन आवाज़ को तेज़ करता है — ऑफ़लाइन आवाज़ फ़ोन के 100% वॉल्यूम तक सीमित है।'
+          uiMsg(
+            'Voice Booster only amplifies online audio — offline audio is capped at your phone volume (100%).',
+            'વોઇસ બૂસ્ટર ફક્ત ઓનલાઇન અવાજ મોટો કરે છે — ઓફલાઇન અવાજ ફોનના 100% વોલ્યુમ સુધી સીમિત છે.',
+            'वॉइस बूस्टर केवल ऑनलाइन आवाज़ को तेज़ करता है — ऑफ़लाइन आवाज़ फ़ोन के 100% वॉल्यूम तक सीमित है।'
+          )
         );
       } else {
         setAudioNotice(null);
       }
     },
-    [preferOnlineVoice]
+    [preferOnlineVoice, uiMsg]
   );
 
   const setHindiVoiceName = useCallback((name: string) => {
@@ -577,7 +588,11 @@ export function useOfflineSpeech(
       const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         setAudioNotice(
-          `${langInfo.labelHi} आवाज़ अभी उपलब्ध नहीं है। इंटरनेट जाँचें या "ऑनलाइन" मोड चुनें।`
+          uiMsg(
+            `${targetDisplayName} voice is unavailable right now. Check internet or switch to Online mode.`,
+            `${targetDisplayName} અવાજ હમણાં ઉપલબ્ધ નથી. ઇન્ટરનેટ તપાસો અથવા "ઓનલાઇન" મોડ પસંદ કરો.`,
+            `${langInfo.labelHi} आवाज़ अभी उपलब्ध नहीं है। इंटरनेट जाँचें या "ऑनलाइन" मोड चुनें।`
+          )
         );
         onDone();
         return;
@@ -592,8 +607,16 @@ export function useOfflineSpeech(
       if (availableForLang.length === 0) {
         setAudioNotice(
           langInfo.onlineTtsCode
-            ? `${langInfo.labelHi} ऑडियो अभी नहीं चल पाया — इंटरनेट जाँचें या डिवाइस में ${langInfo.offlineHintHi} आवाज़ डाउनलोड करें।`
-            : `${langInfo.labelHi} आवाज़ डिवाइस में डाउनलोड नहीं है — Settings → Text-to-speech → ${langInfo.offlineHintHi} डाउनलोड करें।`
+            ? uiMsg(
+                `${targetDisplayName} audio could not play — check internet or download ${langInfo.offlineHintHi} voice on your device.`,
+                `${targetDisplayName} ઓડિયો ચાલી શક્યો નથી — ઇન્ટરનેટ તપાસો અથવા ${langInfo.offlineHintHi} અવાજ ડાઉનલોડ કરો.`,
+                `${langInfo.labelHi} ऑडियो अभी नहीं चल पाया — इंटरनेट जाँचें या डिवाइस में ${langInfo.offlineHintHi} आवाज़ डाउनलोड करें।`
+              )
+            : uiMsg(
+                `${targetDisplayName} voice is not installed — go to Settings → Text-to-speech → download ${langInfo.offlineHintHi}.`,
+                `${targetDisplayName} અવાજ ડાઉનલોડ નથી — Settings → Text-to-speech → ${langInfo.offlineHintHi} ડાઉનલોડ કરો.`,
+                `${langInfo.labelHi} आवाज़ डिवाइस में डाउनलोड नहीं है — Settings → Text-to-speech → ${langInfo.offlineHintHi} डाउनलोड करें।`
+              )
         );
         onDone();
         return;
@@ -624,7 +647,7 @@ export function useOfflineSpeech(
       };
       safeSpeak(uHi);
     },
-    [createHindiUtterance, hindiVoices, langInfo.labelHi, langInfo.offlineHintHi, langInfo.onlineTtsCode, safeSpeak, targetLang]
+    [createHindiUtterance, hindiVoices, langInfo.labelHi, langInfo.offlineHintHi, langInfo.onlineTtsCode, safeSpeak, targetDisplayName, targetLang, uiMsg]
   );
 
   const speakHindiUnified = useCallback(

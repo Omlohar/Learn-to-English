@@ -897,13 +897,13 @@ function translateClauseToHindi(clause: string, ctx: ClauseContext = {}): Clause
       return {
         clean: slot?.phrase || phraseMatch[1],
         base: slot?.phrase || phraseMatch[1],
-        tense: slot?.entry.role === 'v_past' ? 'past' : 'base',
-        hindi: slot?.entry.hi || '',
-        pron: slot?.entry.pron || '',
+        tense: slot?.entry?.role === 'v_past' ? 'past' : 'base',
+        hindi: slot?.entry?.hi || '',
+        pron: slot?.entry?.pron || '',
         isPhrase: true,
-        phraseHi: slot?.entry.hi || '',
-        phraseRole: slot?.entry.role || 'other',
-        phrasePastHi: slot?.entry.pastHi,
+        phraseHi: slot?.entry?.hi || '',
+        phraseRole: slot?.entry?.role || 'other',
+        phrasePastHi: slot?.entry?.pastHi,
       };
     }
     return resolveWord(t);
@@ -1096,8 +1096,14 @@ function translateClauseToHindi(clause: string, ctx: ClauseContext = {}): Clause
       continue;
     }
 
-    // Genitive "of + NP" following a noun phrase
-    if (curr.clean === 'of' && chunks.length > 0 && i + 1 < resolved.length) {
+    // Genitive "of + NP" following a noun phrase (skip verbs/wh so "know of any" or "talking of axes" never lose chunk.raw)
+    if (
+      curr.clean === 'of' &&
+      chunks.length > 0 &&
+      chunks[chunks.length - 1].role !== 'verb' &&
+      chunks[chunks.length - 1].role !== 'wh' &&
+      i + 1 < resolved.length
+    ) {
       const { parts, nextIdx } = collectNounPhrase(i + 1);
       if (parts.length > 0) {
         const prevChunk = chunks.pop()!;
@@ -1107,6 +1113,8 @@ function translateClauseToHindi(clause: string, ctx: ClauseContext = {}): Clause
         chunks.push({
           text: `${obliqueNp} ${genitiveLink} ${prevChunk.text}`.trim(),
           role: prevChunk.role,
+          raw: prevChunk.raw,
+          isPronounObj: prevChunk.isPronounObj,
         });
         i = nextIdx;
         continue;
@@ -1297,6 +1305,17 @@ function translateClauseToHindi(clause: string, ctx: ClauseContext = {}): Clause
 
   const effectiveCluster = leadingQuestionAux ? [leadingQuestionAux, ...verbCluster] : verbCluster;
   const mainVerb = effectiveCluster[effectiveCluster.length - 1];
+  if (!mainVerb) {
+    const rawJoined = applyNounModifiersAgreement(
+      chunks.map((c) => c.text).join(' ').split(/\s+/).filter(Boolean)
+    ).join(' ');
+    return {
+      hindi: `${leadingPrefix}${yesNoPrefix}${rawJoined}`.trim(),
+      subjClean: subjClean || ctx.inheritedSubjClean || '',
+      isPlural: isSubjPlural,
+      isFem: isSubjFeminine,
+    };
+  }
   const auxes = effectiveCluster.slice(0, -1);
 
   let verbHindi = '';

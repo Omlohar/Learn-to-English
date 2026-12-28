@@ -114,6 +114,582 @@ async function startServer() {
     }
   });
 
+  // ========================================================================
+  // 100% Free Public Library Proxy (/api/library/search & /api/library/text)
+  // Strict source + host + ID allowlists, timeouts, size caps, plain text only
+  // ========================================================================
+  const ALLOWED_WIKI_LANGS = new Set([
+    'en', 'hi', 'sa', 'gu', 'mr', 'bn', 'ta', 'te', 'kn', 'ml', 'pa', 'ur', 'ne',
+    'es', 'fr', 'de', 'pt', 'it', 'ru', 'ar', 'ja', 'zh',
+  ]);
+  const LIB_TIMEOUT_MS = 10_000;
+  const MAX_LIB_BYTES = 2 * 1024 * 1024;
+  const MAX_LIB_RETURN_CHARS = 450_000;
+  const LIB_USER_AGENT = 'ReadMaster/1.0 (educational language reader; mailto:om100.lohar@gmail.com)';
+
+  // Lightweight in-memory cache to avoid hammering free public APIs on repeated lookups
+  const libCache = new Map<string, { expiresAt: number; payload: unknown }>();
+  function getLibCache<T>(key: string): T | null {
+    const hit = libCache.get(key);
+    if (!hit) return null;
+    if (Date.now() > hit.expiresAt) {
+      libCache.delete(key);
+      return null;
+    }
+    return hit.payload as T;
+  }
+  function setLibCache(key: string, payload: unknown, ttlMs: number): void {
+    if (libCache.size > 120) {
+      const oldestKey = libCache.keys().next().value;
+      if (oldestKey) libCache.delete(oldestKey);
+    }
+    libCache.set(key, { expiresAt: Date.now() + ttlMs, payload });
+  }
+
+  function decodeXmlEntities(s: string): string {
+    return s
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'");
+  }
+
+  function parseGutenbergOpdsEntries(xml: string, fallbackLang: string) {
+    const items: Array<{ id: string; source: string; title: string; author: string; lang: string; meta: string }> = [];
+    const entryRe = /<entry>([\s\S]*?)<\/entry>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = entryRe.exec(xml)) !== null && items.length < 18) {
+      const block = match[1];
+      const idMatch = block.match(/<id>[^<]*\/ebooks\/(\d+)\.opds<\/id>/i);
+      if (!idMatch) continue;
+      const titleMatch = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const authorMatch = block.match(/<content[^>]*>([\s\S]*?)<\/content>/i);
+      const title = decodeXmlEntities((titleMatch?.[1] || '').replace(/<[^>]+>/g, '').trim()).slice(0, 140);
+      if (!title) continue;
+      const author = decodeXmlEntities((authorMatch?.[1] || '').replace(/<[^>]+>/g, '').trim()).slice(0, 100);
+      items.push({
+        id: idMatch[1],
+        source: 'gutenberg',
+        title,
+        author: author || 'Project Gutenberg',
+        lang: fallbackLang || 'en',
+        meta: 'Public Domain eBook',
+      });
+    }
+    return items;
+  }
+
+  function isAllowedHost(hostname: string, suffixes: string[]): boolean {
+    const h = hostname.toLowerCase();
+    if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return false;
+    return suffixes.some((s) => h === s || h.endsWith(`.${s}`));
+  }
+
+  async function safeFetchUpstream(
+    initialUrl: string,
+    allowedSuffixes: string[],
+    maxBytes = MAX_LIB_BYTES,
+    timeoutMs = LIB_TIMEOUT_MS
+  ): Promise<{ ok: true; text: string; contentType: string } | { ok: false; status: number }> {
+    let currentUrl = initialUrl;
+    for (let hop = 0; hop < 4; hop++) {
+      let parsed: URL;
+      try {
+        parsed = new URL(currentUrl);
+      } catch {
+        return { ok: false, status: 400 };
+      }
+      if (parsed.protocol !== 'https:' || !isAllowedHost(parsed.hostname, allowedSuffixes)) {
+        return { ok: false, status: 403 };
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const resp = await fetch(parsed.href, {
+          signal: controller.signal,
+          redirect: 'manual',
+          headers: {
+            'User-Agent': LIB_USER_AGENT,
+            Accept: 'application/json, application/atom+xml;q=0.9, text/plain;q=0.9, */*;q=0.1',
+          },
+        });
+
+        if (resp.status >= 300 && resp.status < 400) {
+          const loc = resp.headers.get('location');
+          if (!loc) return { ok: false, status: 502 };
+          currentUrl = new URL(loc, parsed.href).href;
+          continue;
+        }
+
+        if (!resp.ok) {
+          return { ok: false, status: resp.status };
+        }
+
+        const reader = resp.body?.getReader();
+        if (!reader) {
+          const txt = await resp.text();
+          return {
+            ok: true,
+            text: txt.slice(0, maxBytes),
+            contentType: (resp.headers.get('content-type') || '').toLowerCase(),
+          };
+        }
+
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        while (total < maxBytes) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            const room = maxBytes - total;
+            chunks.push(value.byteLength > room ? value.subarray(0, room) : value);
+            total += Math.min(value.byteLength, room);
+          }
+        }
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore cancel errors
+        }
+        const merged = Buffer.concat(chunks);
+        return {
+          ok: true,
+          text: merged.toString('utf8'),
+          contentType: (resp.headers.get('content-type') || '').toLowerCase(),
+        };
+      } catch {
+        return { ok: false, status: 502 };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return { ok: false, status: 502 };
+  }
+
+  function stripGutenbergBoilerplate(raw: string): string {
+    const startMatch = raw.match(/\*\*\*\s*START OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^\n]*\*\*\*/i);
+    let body = startMatch && startMatch.index !== undefined
+      ? raw.slice(startMatch.index + startMatch[0].length)
+      : raw;
+    const endMatch = body.match(/\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^\n]*\*\*\*/i);
+    if (endMatch && endMatch.index !== undefined) {
+      body = body.slice(0, endMatch.index);
+    }
+    return body.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function cleanPlainText(raw: string): string {
+    return raw
+      .replace(/\r\n/g, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .slice(0, MAX_LIB_RETURN_CHARS);
+  }
+
+  app.get('/api/library/search', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(clientIp)) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
+
+    const source = typeof req.query.source === 'string' ? req.query.source.trim() : '';
+    const lang = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : 'en';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+
+    const cacheKey = `search:${source}:${lang}:${q}`;
+    const cached = getLibCache<{ items: unknown[] }>(cacheKey);
+    if (cached) {
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.status(200).json(cached);
+      return;
+    }
+
+    if (source === 'gutenberg') {
+      const apiUrl = new URL('https://gutendex.com/books/');
+      if (q) apiUrl.searchParams.set('search', q);
+      if (ALLOWED_WIKI_LANGS.has(lang)) {
+        apiUrl.searchParams.set('languages', lang);
+      }
+      const fetched = await safeFetchUpstream(apiUrl.href, ['gutendex.com'], MAX_LIB_BYTES, 3500);
+      if (fetched.ok) {
+        try {
+          const data = JSON.parse(fetched.text) as {
+            results?: Array<{
+              id: number;
+              title: string;
+              authors?: Array<{ name: string }>;
+              languages?: string[];
+              subjects?: string[];
+              formats?: Record<string, string>;
+            }>;
+          };
+          const items = (data.results || [])
+            .filter((b) => {
+              const fmts = b.formats || {};
+              return Object.keys(fmts).some((k) => k.startsWith('text/plain'));
+            })
+            .slice(0, 18)
+            .map((b) => ({
+              id: String(b.id),
+              source: 'gutenberg',
+              title: String(b.title || '').slice(0, 140),
+              author: (b.authors || []).map((a) => a.name).slice(0, 2).join(', '),
+              lang: b.languages?.[0] || lang,
+              meta: (b.subjects || []).slice(0, 2).join(' · ').slice(0, 100),
+            }));
+          setLibCache(cacheKey, { items }, 5 * 60_000);
+          res.setHeader('Cache-Control', 'public, max-age=300');
+          res.status(200).json({ items });
+          return;
+        } catch {
+          // fall through to official Project Gutenberg OPDS catalog
+        }
+      }
+
+      // Fallback: Official Project Gutenberg OPDS Atom catalog (fast and reliable)
+      const opdsUrl = new URL('https://www.gutenberg.org/ebooks/search.opds/');
+      opdsUrl.searchParams.set('query', q || (ALLOWED_WIKI_LANGS.has(lang) && lang !== 'en' ? lang : 'stories'));
+      const opdsFetched = await safeFetchUpstream(opdsUrl.href, ['gutenberg.org'], 1024 * 1024, 8000);
+      if (!opdsFetched.ok) {
+        res.status(502).json({ error: 'Project Gutenberg unavailable right now' });
+        return;
+      }
+      const items = parseGutenbergOpdsEntries(opdsFetched.text, lang);
+      setLibCache(cacheKey, { items }, 5 * 60_000);
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.status(200).json({ items });
+      return;
+    }
+
+    if (source === 'wikisource' || source === 'wikipedia') {
+      if (!ALLOWED_WIKI_LANGS.has(lang)) {
+        res.status(400).json({ error: 'Unsupported language' });
+        return;
+      }
+      const searchQuery = q || (source === 'wikisource'
+        ? (lang === 'sa' ? 'गीता' : lang === 'hi' ? 'कहानी' : lang === 'gu' ? 'વાર્તા' : 'story')
+        : (lang === 'sa' ? 'संस्कृतम्' : lang === 'hi' ? 'विज्ञान' : lang === 'gu' ? 'વિજ્ઞાન' : 'science'));
+      const domain = source === 'wikisource' ? `${lang}.wikisource.org` : `${lang}.wikipedia.org`;
+      const apiUrl = new URL(`https://${domain}/w/api.php`);
+      apiUrl.searchParams.set('action', 'query');
+      apiUrl.searchParams.set('list', 'search');
+      apiUrl.searchParams.set('srsearch', searchQuery);
+      apiUrl.searchParams.set('srlimit', '16');
+      apiUrl.searchParams.set('srnamespace', '0');
+      apiUrl.searchParams.set('format', 'json');
+      apiUrl.searchParams.set('utf8', '1');
+
+      const fetched = await safeFetchUpstream(apiUrl.href, ['wikisource.org', 'wikipedia.org']);
+      if (!fetched.ok) {
+        res.status(502).json({ error: `${source} unavailable right now` });
+        return;
+      }
+      try {
+        const data = JSON.parse(fetched.text) as {
+          query?: { search?: Array<{ pageid: number; title: string; snippet?: string }> };
+        };
+        const items = (data.query?.search || []).slice(0, 16).map((row) => ({
+          id: row.title,
+          source,
+          title: row.title.slice(0, 140),
+          author: source === 'wikisource' ? 'Wikisource' : 'Wikipedia',
+          lang,
+          meta: (row.snippet || '').replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&').slice(0, 120),
+        }));
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.status(200).json({ items });
+      } catch {
+        res.status(502).json({ error: 'Invalid response from Wiki' });
+      }
+      return;
+    }
+
+    if (source === 'openlibrary') {
+      const searchQuery = q || 'classic stories';
+      const apiUrl = new URL('https://openlibrary.org/search.json');
+      apiUrl.searchParams.set('q', searchQuery);
+      apiUrl.searchParams.set('has_fulltext', 'true');
+      apiUrl.searchParams.set('public_scan_b', 'true');
+      apiUrl.searchParams.set('limit', '18');
+      apiUrl.searchParams.set('fields', 'key,title,author_name,ia,language,first_publish_year');
+
+      const fetched = await safeFetchUpstream(apiUrl.href, ['openlibrary.org']);
+      if (!fetched.ok) {
+        res.status(502).json({ error: 'Open Library unavailable right now' });
+        return;
+      }
+      try {
+        const data = JSON.parse(fetched.text) as {
+          docs?: Array<{
+            title?: string;
+            author_name?: string[];
+            ia?: string[];
+            language?: string[];
+            first_publish_year?: number;
+          }>;
+        };
+        const items = (data.docs || [])
+          .filter((d) => Array.isArray(d.ia) && d.ia.length > 0 && /^[A-Za-z0-9._-]{2,120}$/.test(d.ia[0]))
+          .slice(0, 15)
+          .map((d) => ({
+            id: d.ia![0],
+            source: 'openlibrary',
+            title: String(d.title || 'Untitled').slice(0, 140),
+            author: (d.author_name || []).slice(0, 2).join(', '),
+            lang: lang || 'en',
+            meta: d.first_publish_year ? String(d.first_publish_year) : 'Public Domain',
+          }));
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.status(200).json({ items });
+      } catch {
+        res.status(502).json({ error: 'Invalid response from Open Library' });
+      }
+      return;
+    }
+
+    if (source === 'poetry') {
+      const searchQuery = q || 'nature';
+      const safePath = encodeURIComponent(searchQuery);
+      const fetched = await safeFetchUpstream(
+        `https://poetrydb.org/title/${safePath}`,
+        ['poetrydb.org'],
+        512 * 1024
+      );
+      if (!fetched.ok) {
+        res.status(200).json({ items: [] });
+        return;
+      }
+      try {
+        const data = JSON.parse(fetched.text) as
+          | Array<{ title?: string; author?: string; linecount?: string }>
+          | { status?: number };
+        if (!Array.isArray(data)) {
+          res.status(200).json({ items: [] });
+          return;
+        }
+        const items = data.slice(0, 16).map((p) => ({
+          id: `${p.author || ''}::${p.title || ''}`,
+          source: 'poetry',
+          title: String(p.title || '').slice(0, 140),
+          author: String(p.author || '').slice(0, 100),
+          lang: 'en',
+          meta: p.linecount ? `${p.linecount} lines` : 'Poem',
+        }));
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.status(200).json({ items });
+      } catch {
+        res.status(200).json({ items: [] });
+      }
+      return;
+    }
+
+    res.status(400).json({ error: 'Unsupported library source' });
+  });
+
+  app.get('/api/library/text', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(clientIp)) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
+
+    const source = typeof req.query.source === 'string' ? req.query.source.trim() : '';
+    const lang = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : 'en';
+    const id = typeof req.query.id === 'string' ? req.query.id.trim() : '';
+
+    if (!id || id.length > 200) {
+      res.status(400).json({ error: 'Invalid item id' });
+      return;
+    }
+
+    if (source === 'gutenberg') {
+      if (!/^\d{1,7}$/.test(id)) {
+        res.status(400).json({ error: 'Invalid Gutenberg ID' });
+        return;
+      }
+      const candidates = [
+        `https://www.gutenberg.org/cache/epub/${id}/pg${id}.txt`,
+        `https://www.gutenberg.org/files/${id}/${id}-0.txt`,
+        `https://www.gutenberg.org/files/${id}/${id}.txt`,
+      ];
+      for (const candidate of candidates) {
+        const fetched = await safeFetchUpstream(candidate, ['gutenberg.org'], MAX_LIB_BYTES);
+        if (fetched.ok && fetched.text.trim().length > 40) {
+          const stripped = stripGutenbergBoilerplate(fetched.text);
+          const cleaned = stripped.slice(0, MAX_LIB_RETURN_CHARS);
+          const truncated = stripped.length > MAX_LIB_RETURN_CHARS || fetched.text.length >= MAX_LIB_BYTES;
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.status(200).json({ text: cleaned, truncated });
+          return;
+        }
+      }
+      res.status(404).json({ error: 'Plain text not found for this book' });
+      return;
+    }
+
+    if (source === 'wikisource' || source === 'wikipedia') {
+      if (!ALLOWED_WIKI_LANGS.has(lang)) {
+        res.status(400).json({ error: 'Unsupported language' });
+        return;
+      }
+      const textCacheKey = `text:${source}:${lang}:${id}`;
+      const cachedText = getLibCache<{ text: string; title: string }>(textCacheKey);
+      if (cachedText) {
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.status(200).json(cachedText);
+        return;
+      }
+
+      const domain = source === 'wikisource' ? `${lang}.wikisource.org` : `${lang}.wikipedia.org`;
+      const apiUrl = new URL(`https://${domain}/w/api.php`);
+      apiUrl.searchParams.set('action', 'query');
+      apiUrl.searchParams.set('prop', 'extracts');
+      apiUrl.searchParams.set('explaintext', '1');
+      apiUrl.searchParams.set('exsectionformat', 'plain');
+      apiUrl.searchParams.set('titles', id);
+      apiUrl.searchParams.set('redirects', '1');
+      apiUrl.searchParams.set('format', 'json');
+      apiUrl.searchParams.set('utf8', '1');
+
+      const fetched = await safeFetchUpstream(apiUrl.href, ['wikisource.org', 'wikipedia.org']);
+      if (fetched.ok) {
+        try {
+          const data = JSON.parse(fetched.text) as {
+            query?: { pages?: Record<string, { title?: string; extract?: string }> };
+          };
+          const pages = Object.values(data.query?.pages || {});
+          const first = pages[0];
+          const txt = cleanPlainText(first?.extract || '');
+          if (!txt) {
+            res.status(404).json({ error: 'No readable text found on this page' });
+            return;
+          }
+          const payload = { text: txt, title: first?.title || id };
+          setLibCache(textCacheKey, payload, 30 * 60_000);
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+          res.status(200).json(payload);
+        } catch {
+          res.status(502).json({ error: 'Invalid response from Wiki' });
+        }
+        return;
+      }
+
+      // Fallback for Wikipedia when w/api.php hits rate limits (429): REST summary API
+      if (source === 'wikipedia' && fetched.status === 429) {
+        const restUrl = `https://${domain}/api/rest_v1/page/summary/${encodeURIComponent(id.replace(/ /g, '_'))}`;
+        const rest = await safeFetchUpstream(restUrl, ['wikipedia.org'], 256 * 1024);
+        if (rest.ok) {
+          try {
+            const summary = JSON.parse(rest.text) as { title?: string; extract?: string };
+            const txt = cleanPlainText(summary.extract || '');
+            if (txt) {
+              const payload = { text: txt, title: summary.title || id };
+              setLibCache(textCacheKey, payload, 30 * 60_000);
+              res.setHeader('Cache-Control', 'public, max-age=3600');
+              res.status(200).json(payload);
+              return;
+            }
+          } catch {
+            // fall through to 429 response
+          }
+        }
+      }
+
+      if (fetched.status === 429) {
+        res.status(429).json({ error: 'Wiki is busy right now. Please try again in a minute.' });
+        return;
+      }
+      res.status(502).json({ error: 'Could not load Wiki page' });
+      return;
+    }
+
+    if (source === 'openlibrary') {
+      if (!/^[A-Za-z0-9._-]{2,120}$/.test(id)) {
+        res.status(400).json({ error: 'Invalid archive identifier' });
+        return;
+      }
+      const directUrl = `https://archive.org/download/${encodeURIComponent(id)}/${encodeURIComponent(id)}_djvu.txt`;
+      const direct = await safeFetchUpstream(directUrl, ['archive.org'], MAX_LIB_BYTES);
+      if (direct.ok && direct.text.trim().length > 60 && !direct.text.trimStart().startsWith('<')) {
+        const truncated = direct.text.length > MAX_LIB_RETURN_CHARS || direct.text.length >= MAX_LIB_BYTES;
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.status(200).json({ text: cleanPlainText(direct.text), truncated });
+        return;
+      }
+      // Fallback: inspect metadata for any *_djvu.txt file
+      const meta = await safeFetchUpstream(
+        `https://archive.org/metadata/${encodeURIComponent(id)}`,
+        ['archive.org'],
+        512 * 1024
+      );
+      if (meta.ok) {
+        try {
+          const parsed = JSON.parse(meta.text) as { files?: Array<{ name?: string }> };
+          const txtFile = (parsed.files || []).find(
+            (f) =>
+              typeof f.name === 'string' &&
+              /\.txt$/i.test(f.name) &&
+              /^[A-Za-z0-9._/\- ]{1,160}$/.test(f.name) &&
+              !f.name.includes('..')
+          );
+          if (txtFile?.name) {
+            const safeParts = txtFile.name.split('/').map(encodeURIComponent).join('/');
+            const textResp = await safeFetchUpstream(
+              `https://archive.org/download/${encodeURIComponent(id)}/${safeParts}`,
+              ['archive.org'],
+              MAX_LIB_BYTES
+            );
+            if (textResp.ok && textResp.text.trim().length > 40) {
+              const truncated = textResp.text.length > MAX_LIB_RETURN_CHARS || textResp.text.length >= MAX_LIB_BYTES;
+              res.setHeader('Cache-Control', 'public, max-age=3600');
+              res.status(200).json({ text: cleanPlainText(textResp.text), truncated });
+              return;
+            }
+          }
+        } catch {
+          // ignore malformed metadata
+        }
+      }
+      res.status(404).json({ error: 'Plain text not available for this archive item' });
+      return;
+    }
+
+    if (source === 'poetry') {
+      const sepIdx = id.indexOf('::');
+      const author = sepIdx >= 0 ? id.slice(0, sepIdx).trim() : '';
+      const title = sepIdx >= 0 ? id.slice(sepIdx + 2).trim() : id;
+      const url = author
+        ? `https://poetrydb.org/author,title/${encodeURIComponent(author)};${encodeURIComponent(title)}`
+        : `https://poetrydb.org/title/${encodeURIComponent(title)}`;
+      const fetched = await safeFetchUpstream(url, ['poetrydb.org'], 256 * 1024);
+      if (!fetched.ok) {
+        res.status(502).json({ error: 'Could not load poem' });
+        return;
+      }
+      try {
+        const data = JSON.parse(fetched.text) as Array<{ title?: string; author?: string; lines?: string[] }>;
+        const poem = Array.isArray(data) ? data[0] : null;
+        if (!poem || !Array.isArray(poem.lines)) {
+          res.status(404).json({ error: 'Poem not found' });
+          return;
+        }
+        const text = `${poem.title || title}\n${poem.author ? `By ${poem.author}\n` : ''}\n${poem.lines.join('\n')}`;
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.status(200).json({ text: cleanPlainText(text), title: poem.title || title });
+      } catch {
+        res.status(502).json({ error: 'Invalid poem response' });
+      }
+      return;
+    }
+
+    res.status(400).json({ error: 'Unsupported library source' });
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   const port = Number(process.env.PORT || 3000);
 

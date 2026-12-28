@@ -285,6 +285,46 @@ html.dark .text-rose-950 {
   color: #ffe4e6;
 }
 
+/* Subtle dark-mode contrast fixes for utility classes used in controls & modals */
+html.dark .text-emerald-600 {
+  color: #34d399;
+}
+html.dark .border-emerald-400 {
+  border-color: #34d399;
+}
+html.dark .border-emerald-500,
+html.dark .hover\:border-emerald-500:hover {
+  border-color: #10b981;
+}
+html.dark .border-emerald-600,
+html.dark .border-emerald-700 {
+  border-color: #059669;
+}
+html.dark .border-blue-600,
+html.dark .border-blue-700,
+html.dark .focus\:border-blue-700:focus {
+  border-color: #60a5fa;
+}
+html.dark .border-amber-600 {
+  border-color: #f59e0b;
+}
+html.dark .border-indigo-500 {
+  border-color: #818cf8;
+}
+html.dark .border-rose-500 {
+  border-color: #fb7185;
+}
+html.dark .border-slate-700,
+html.dark .border-slate-800 {
+  border-color: #475569;
+}
+html.dark .bg-amber-500 {
+  color: #ffffff;
+}
+html.dark .bg-blue-500 {
+  color: #ffffff;
+}
+
 /* Keep solid CTA buttons crisp white text */
 html.dark .bg-blue-600,
 html.dark .bg-blue-700,

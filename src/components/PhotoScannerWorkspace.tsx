@@ -57,18 +57,23 @@ interface PhotoScannerWorkspaceProps {
   onOpenBooks?: () => void;
 }
 
-const QUICK_RETRY_LANGS: Array<{ code: SourceLangCode; label: string }> = [
-  { code: 'zh-CN', label: 'चीनी' },
-  { code: 'zh-TW', label: 'पारंपरिक चीनी' },
-  { code: 'hi', label: 'हिंदी' },
-  { code: 'sa', label: 'संस्कृत' },
-  { code: 'en', label: 'इंग्लिश' },
-  { code: 'ja', label: 'जापानी' },
-  { code: 'ko', label: 'कोरियाई' },
-  { code: 'ar', label: 'अरबी' },
-  { code: 'ru', label: 'रूसी' },
-  { code: 'th', label: 'थाई' },
-  { code: 'es', label: 'स्पैनिश' },
+const QUICK_RETRY_LANGS: Array<{
+  code: SourceLangCode;
+  labelEn: string;
+  labelGu: string;
+  labelHi: string;
+}> = [
+  { code: 'zh-CN', labelEn: 'Chinese', labelGu: 'ચીની', labelHi: 'चीनी' },
+  { code: 'zh-TW', labelEn: 'Trad. Chinese', labelGu: 'પરંપ. ચીની', labelHi: 'पारंपरिक चीनी' },
+  { code: 'hi', labelEn: 'Hindi', labelGu: 'હિન્દી', labelHi: 'हिंदी' },
+  { code: 'sa', labelEn: 'Sanskrit', labelGu: 'સંસ્કૃત', labelHi: 'संस्कृत' },
+  { code: 'en', labelEn: 'English', labelGu: 'અંગ્રેજી', labelHi: 'इंग्लिश' },
+  { code: 'ja', labelEn: 'Japanese', labelGu: 'જાપાની', labelHi: 'जापानी' },
+  { code: 'ko', labelEn: 'Korean', labelGu: 'કોરિયાઈ', labelHi: 'कोरियाई' },
+  { code: 'ar', labelEn: 'Arabic', labelGu: 'અરબી', labelHi: 'अरबी' },
+  { code: 'ru', labelEn: 'Russian', labelGu: 'રશિયન', labelHi: 'रूसी' },
+  { code: 'th', labelEn: 'Thai', labelGu: 'થાઈ', labelHi: 'थाई' },
+  { code: 'es', labelEn: 'Spanish', labelGu: 'સ્પેનિશ', labelHi: 'स्पैनिश' },
 ];
 
 type InputSubTab = 'photo' | 'samples' | 'paste';
@@ -108,9 +113,17 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
   onOpenBooks,
 }) => {
   const { uiLang, t } = useUiLang();
+  const uiMsg = useCallback(
+    (en: string, gu: string, hi: string) => (uiLang === 'en' ? en : uiLang === 'gu' ? gu : hi),
+    [uiLang]
+  );
   const langInfo = getTargetLanguage(targetLang);
   const srcSelectionLabel =
-    sourceSelection === 'auto' ? 'ऑटो पहचान' : getSourceLanguage(sourceSelection).labelHi;
+    sourceSelection === 'auto'
+      ? uiMsg('Auto detect', 'ઓટો ઓળખ', 'ऑटो पहचान')
+      : uiLang === 'en'
+        ? getSourceLanguage(sourceSelection).nativeName
+        : getSourceLanguage(sourceSelection).labelHi;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const manualTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const cropBoxRef = useRef<HTMLDivElement | null>(null);
@@ -187,9 +200,15 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
     setIsProcessing(false);
     setOcrProgress(0);
     setOcrStatus('');
-    setOcrError('स्कैन रद्द कर दिया गया। आप चाहें तो नीचे से सीधी भाषा चुनकर तुरंत स्कैन कर सकते हैं।');
+    setOcrError(
+      uiMsg(
+        'Scan cancelled. Pick a language below to scan directly.',
+        'સ્કેન રદ કર્યું. નીચેથી ભાષા પસંદ કરીને તરત સ્કેન કરો.',
+        'स्कैन रद्द कर दिया गया। आप चाहें तो नीचे से सीधी भाषा चुनकर तुरंत स्कैन कर सकते हैं।'
+      )
+    );
     setShowQuickLangPicker(true);
-  }, []);
+  }, [uiMsg]);
 
   const runOCRForImage = useCallback(
     async (
@@ -212,10 +231,18 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       setOcrProgress(4);
       setOcrStatus(
         mode === 'auto'
-          ? 'फ़ोटो को साफ़ व शार्प किया जा रहा है...'
+          ? uiMsg(
+              'Cleaning & sharpening photo...',
+              'ફોટો સાફ અને શાર્પ થઈ રહ્યો છે...',
+              'फ़ोटो को साफ़ व शार्प किया जा रहा है...'
+            )
           : mode === 'invert'
-            ? 'डार्क बैकग्राउंड साफ़ किया जा रहा है...'
-            : 'फ़ोटो साफ़ किया जा रहा है...'
+            ? uiMsg(
+                'Clearing dark background...',
+                'ડાર્ક બેકગ્રાઉન્ડ સાફ થઈ રહ્યું છે...',
+                'डार्क बैकग्राउंड साफ़ किया जा रहा है...'
+              )
+            : uiMsg('Cleaning photo...', 'ફોટો સાફ થઈ રહ્યો છે...', 'फ़ोटो साफ़ किया जा रहा है...')
       );
 
       try {
@@ -259,7 +286,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             detectedLang,
             noticeHi:
               noticeHi ||
-              'ऑटो पहचान पूरी नहीं हो सकी। नीचे से सही भाषा चुनकर तुरंत दोबारा स्कैन करें।',
+              uiMsg(
+                'Auto-detect could not finish. Pick the correct language below and rescan.',
+                'ઓટો ઓળખ પૂરી થઈ નથી. નીચેથી સાચી ભાષા પસંદ કરી ફરી સ્કેન કરો.',
+                'ऑटो पहचान पूरी नहीं हो सकी। नीचे से सही भाषा चुनकर तुरंत दोबारा स्कैन करें।'
+              ),
             needsManualLangChoice: true,
           });
           setShowQuickLangPicker(true);
@@ -268,7 +299,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
 
         if (!cleanText || cleanText.length < 2) {
           setOcrError(
-            'फ़ोटो में साफ़ शब्द नहीं मिल सके। कृपया फ़ोटो घुमाएँ, केवल टेक्स्ट वाला हिस्सा क्रॉप करें, या नीचे से सही भाषा चुनकर दोबारा स्कैन करें।'
+            uiMsg(
+              'Could not find clear text in the photo. Rotate, crop only the text area, or pick the language below to rescan.',
+              'ફોટોમાં સાફ શબ્દો મળ્યા નથી. ફોટો ફેરવો, ફક્ત લખાણનો ભાગ ક્રોપ કરો, અથવા નીચેથી ભાષા પસંદ કરી ફરી સ્કેન કરો.',
+              'फ़ोटो में साफ़ शब्द नहीं मिल सके। कृपया फ़ोटो घुमाएँ, केवल टेक्स्ट वाला हिस्सा क्रॉप करें, या नीचे से सही भाषा चुनकर दोबारा स्कैन करें।'
+            )
           );
           setShowQuickLangPicker(true);
           return;
@@ -276,7 +311,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
 
         const resolvedNotice =
           requestedSel === 'auto' && !preferOnline && !noticeHi
-            ? 'ऑफ़लाइन मोड में इंग्लिश OCR चला — दूसरी भाषाओं की फ़ोटो के लिए "ऑटो / ऑनलाइन" चुनें।'
+            ? uiMsg(
+                'Offline mode ran English OCR — switch to Auto/Online for other languages.',
+                'ઓફલાઇન મોડમાં અંગ્રેજી OCR ચાલ્યું — અન્ય ભાષાઓ માટે "ઓટો / ઓનલાઇન" પસંદ કરો.',
+                'ऑफ़लाइन मोड में इंग्लिश OCR चला — दूसरी भाषाओं की फ़ोटो के लिए "ऑटो / ऑनलाइन" चुनें।'
+              )
             : noticeHi;
 
         const isLatinEn = detectedLang === 'en';
@@ -298,7 +337,9 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
           return;
         }
 
-        const firstLine = cleanText.split('\n')[0]?.trim() || 'स्कैन किया गया अध्याय';
+        const firstLine =
+          cleanText.split('\n')[0]?.trim() ||
+          uiMsg('Scanned Chapter', 'સ્કેન કરેલ પ્રકરણ', 'स्कैन किया गया अध्याय');
         const title = firstLine.length > 36 ? `${firstLine.slice(0, 36)}...` : firstLine;
         onChapterReady(title, cleanText, sourceType, detectedLang, resolvedNotice);
       } catch (err) {
@@ -307,7 +348,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         }
         const detail = err instanceof Error && err.message ? ` (${err.message})` : '';
         setOcrError(
-          `फ़ोटो स्कैन नहीं हो सका${detail}। नीचे से सीधी भाषा चुनकर तुरंत कोशिश करें या टेक्स्ट पेस्ट करें।`
+          uiMsg(
+            `Could not scan photo${detail}. Pick a language below to retry or paste text directly.`,
+            `ફોટો સ્કેન થઈ શક્યો નથી${detail}. નીચેથી ભાષા પસંદ કરી ફરી પ્રયાસ કરો અથવા ટેક્સ્ટ પેસ્ટ કરો.`,
+            `फ़ोटो स्कैन नहीं हो सका${detail}। नीचे से सीधी भाषा चुनकर तुरंत कोशिश करें या टेक्स्ट पेस्ट करें।`
+          )
         );
         setShowQuickLangPicker(true);
       } finally {
@@ -317,7 +362,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         setIsProcessing(false);
       }
     },
-    [isProcessing, onChapterReady, preferOnline, sourceSelection]
+    [isProcessing, onChapterReady, preferOnline, sourceSelection, uiMsg]
   );
 
   const handleQuickLangRetry = useCallback(
@@ -418,7 +463,8 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
           detected = scriptOverride;
         }
       }
-      const label = getSourceLanguage(detected).labelHi;
+      const label =
+        uiLang === 'en' ? getSourceLanguage(detected).nativeName : getSourceLanguage(detected).labelHi;
       const firstLine = trimmed.split('\n')[0]?.trim() || '';
       const autoTitle =
         customTitle?.trim() ||
@@ -426,11 +472,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
           ? firstLine.length > 36
             ? `${firstLine.slice(0, 36)}...`
             : firstLine
-          : `मेरा ${label} पाठ`);
+          : uiMsg(`My ${label} Lesson`, `મારો ${label} પાઠ`, `मेरा ${label} पाठ`));
       setPasteHint('');
       onChapterReady(autoTitle, trimmed, 'text', detected);
     },
-    [isDetectingText, onChapterReady, preferOnline, sourceSelection]
+    [isDetectingText, onChapterReady, preferOnline, sourceSelection, uiLang, uiMsg]
   );
 
   const handleManualSubmit = async (e: React.FormEvent) => {
@@ -450,7 +496,13 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       };
 
       if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
-        focusPasteBox('यहाँ ऑटो-पेस्ट उपलब्ध नहीं है — नीचे बॉक्स में दबाकर पेस्ट करें।');
+        focusPasteBox(
+          uiMsg(
+            'Auto-paste is unavailable here — long-press inside the box below to paste.',
+            'અહીં ઓટો-પેસ્ટ ઉપલબ્ધ નથી — નીચેના બોક્સમાં દબાવી રાખીને પેસ્ટ કરો.',
+            'यहाँ ऑटो-पेस्ट उपलब्ध नहीं है — नीचे बॉक्स में दबाकर पेस्ट करें।'
+          )
+        );
         return;
       }
 
@@ -458,7 +510,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         const clipText = (await navigator.clipboard.readText()).trim();
         if (!clipText) {
           focusPasteBox(
-            'क्लिपबोर्ड खाली है — पहले Google Lens या कहीं से टेक्स्ट कॉपी करें, फिर यहाँ पेस्ट करें।'
+            uiMsg(
+              'Clipboard is empty — copy text from Google Lens or anywhere first.',
+              'ક્લિપબોર્ડ ખાલી છે — પહેલા Google Lens કે ગમે ત્યાંથી ટેક્સ્ટ કોપી કરો.',
+              'क्लिपबोर्ड खाली है — पहले Google Lens या कहीं से टेक्स्ट कॉपी करें, फिर यहाँ पेस्ट करें।'
+            )
           );
           return;
         }
@@ -467,22 +523,36 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
           await openRawTextChapter(clipText);
         } else {
           setSubTab('paste');
-          setPasteHint('कॉपी किया गया टेक्स्ट भर दिया गया है।');
+          setPasteHint(
+            uiMsg(
+              'Copied text filled in below.',
+              'કોપી કરેલું ટેક્સ્ટ નીચે ભરાઈ ગયું છે.',
+              'कॉपी किया गया टेक्स्ट भर दिया गया है।'
+            )
+          );
         }
       } catch {
         focusPasteBox(
-          'क्लिपबोर्ड की अनुमति नहीं मिली — नीचे बॉक्स में दबाकर (या Ctrl+V से) टेक्स्ट पेस्ट करें।'
+          uiMsg(
+            'Clipboard permission denied — tap inside the box below (or press Ctrl+V) to paste.',
+            'ક્લિપબોર્ડની મંજૂરી મળી નથી — નીચેના બોક્સમાં દબાવી રાખીને પેસ્ટ કરો.',
+            'क्लिपबोर्ड की अनुमति नहीं मिली — नीचे बॉक्स में दबाकर (या Ctrl+V से) टेक्स्ट पेस्ट करें।'
+          )
         );
       }
     },
-    [openRawTextChapter]
+    [openRawTextChapter, uiMsg]
   );
 
   const handleSharePhotoToLens = useCallback(async () => {
     setShareHint('');
     if (!selectedImage) {
       setShareHint(
-        'पहले "फ़ोटो खींचें" या "गैलरी से चुनें" से फ़ोटो लें — फिर इस बटन से सीधे Google Lens में भेज पाएँगे।'
+        uiMsg(
+          'Take a photo with Camera or Gallery first — then tap Lens to share it.',
+          'પહેલા કેમેરા કે ગેલેરીમાંથી ફોટો લો — પછી Lens થી શેર કરી શકશો.',
+          'पहले "फ़ोटो खींचें" या "गैलरी से चुनें" से फ़ोटो लें — फिर इस बटन से सीधे Google Lens में भेज पाएँगे।'
+        )
       );
       return;
     }
@@ -512,23 +582,35 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
           title: 'ReadMaster Photo',
         });
         setShareHint(
-          'शेयर शीट में "Google Lens" / "Search image" चुनकर टेक्स्ट कॉपी करें, फिर वापस आकर "पेस्ट करके पढ़ें" दबाएँ।'
+          uiMsg(
+            'Pick "Google Lens" / "Search image" to copy text, then come back and tap Paste.',
+            'શેર શીટમાં "Google Lens" પસંદ કરી ટેક્સ્ટ કોપી કરો, પછી પાછા આવીને "પેસ્ટ" દબાવો.',
+            'शेयर शीट में "Google Lens" / "Search image" चुनकर टेक्स्ट कॉपी करें, फिर वापस आकर "पेस्ट करके पढ़ें" दबाएँ।'
+          )
         );
         return;
       }
 
       setShareHint(
-        'इस ब्राउज़र में सीधा शेयर उपलब्ध नहीं है। नीचे फ़ोटो पर देर तक दबाएँ (Long-press) और "Search image with Google Lens" चुनें।'
+        uiMsg(
+          'Direct share is unavailable in this browser. Long-press the photo below and choose "Search image with Google Lens".',
+          'આ બ્રાઉઝરમાં સીધું શેર ઉપલબ્ધ નથી. નીચે ફોટો પર દબાવી રાખીને "Search image with Google Lens" પસંદ કરો.',
+          'इस ब्राउज़र में सीधा शेयर उपलब्ध नहीं है। नीचे फ़ोटो पर देर तक दबाएँ (Long-press) और "Search image with Google Lens" चुनें।'
+        )
       );
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
         return;
       }
       setShareHint(
-        'फ़ोटो शेयर नहीं हो सकी। नीचे फ़ोटो पर देर तक दबाएँ और "Search image with Google Lens" चुनें।'
+        uiMsg(
+          'Could not share photo. Long-press the photo below and choose "Search image with Google Lens".',
+          'ફોટો શેર થઈ શક્યો નથી. નીચે ફોટો પર દબાવી રાખીને "Search image with Google Lens" પસંદ કરો.',
+          'फ़ोटो शेयर नहीं हो सकी। नीचे फ़ोटो पर देर तक दबाएँ और "Search image with Google Lens" चुनें।'
+        )
       );
     }
-  }, [cropTrim, rotation, selectedImage]);
+  }, [cropTrim, rotation, selectedImage, uiMsg]);
 
   const updateTrim = (side: keyof CropTrim, val: number) => {
     setCropTrim((prev) => {
@@ -748,7 +830,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                 >
                   <img
                     src={rotatedPreview || selectedImage}
-                    alt="चयनित किताब के पन्ने की फ़ोटो"
+                    alt={uiMsg(
+                      'Selected book page photo',
+                      'પસંદ કરેલ પુસ્તકના પાનાનો ફોટો',
+                      'चयनित किताब के पन्ने की फ़ोटो'
+                    )}
                     draggable={false}
                     referrerPolicy="no-referrer"
                     style={{
@@ -874,7 +960,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                 <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-semibold text-emerald-950">
-                      केवल ज़रूरी पैराग्राफ रखें (आस-पास का कचरा काटें)
+                      {uiMsg(
+                        'Keep only the text area (trim margins)',
+                        'ફક્ત જરૂરી ફકરો રાખો (આજુબાજુનો ભાગ કાપો)',
+                        'केवल ज़रूरी पैराग्राफ रखें (आस-पास का कचरा काटें)'
+                      )}
                     </span>
                     {hasCrop && (
                       <button
@@ -883,13 +973,13 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 hover:underline"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        रीसेट
+                        {t.reset}
                       </button>
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-slate-700">
                     <label className="flex flex-col gap-0.5">
-                      <span>ऊपर से काटें ({cropTrim.top}%)</span>
+                      <span>{uiMsg(`Top (${cropTrim.top}%)`, `ઉપરથી (${cropTrim.top}%)`, `ऊपर से काटें (${cropTrim.top}%)`)}</span>
                       <input
                         type="range"
                         min={0}
@@ -900,7 +990,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       />
                     </label>
                     <label className="flex flex-col gap-0.5">
-                      <span>नीचे से काटें ({cropTrim.bottom}%)</span>
+                      <span>{uiMsg(`Bottom (${cropTrim.bottom}%)`, `નીચેથી (${cropTrim.bottom}%)`, `नीचे से काटें (${cropTrim.bottom}%)`)}</span>
                       <input
                         type="range"
                         min={0}
@@ -911,7 +1001,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       />
                     </label>
                     <label className="flex flex-col gap-0.5">
-                      <span>बाएँ से काटें ({cropTrim.left}%)</span>
+                      <span>{uiMsg(`Left (${cropTrim.left}%)`, `ડાબેથી (${cropTrim.left}%)`, `बाएँ से काटें (${cropTrim.left}%)`)}</span>
                       <input
                         type="range"
                         min={0}
@@ -922,7 +1012,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       />
                     </label>
                     <label className="flex flex-col gap-0.5">
-                      <span>दाएँ से काटें ({cropTrim.right}%)</span>
+                      <span>{uiMsg(`Right (${cropTrim.right}%)`, `જમણેથી (${cropTrim.right}%)`, `दाएँ से काटें (${cropTrim.right}%)`)}</span>
                       <input
                         type="range"
                         min={0}
@@ -951,8 +1041,16 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <span className="text-[10px] leading-snug text-blue-800/80 min-w-0">
                       {ocrStatus.includes('MB') || ocrStatus.includes('पैक')
-                        ? 'पहली बार डाउनलोड होकर फ़ोन में सेव होगा। सीधी भाषा चुनने से और तेज़ होगा।'
-                        : 'बेहतर नतीजे के लिए केवल टेक्स्ट वाला भाग क्रॉप रखें।'}
+                        ? uiMsg(
+                            'Downloads once and stays saved offline. Picking the exact language is faster.',
+                            'પહેલી વાર ડાઉનલોડ થઈ ફોનમાં સેવ રહેશે. સીધી ભાષા પસંદ કરવાથી ઝડપ વધે છે.',
+                            'पहली बार डाउनलोड होकर फ़ोन में सेव होगा। सीधी भाषा चुनने से और तेज़ होगा।'
+                          )
+                        : uiMsg(
+                            'For best accuracy, crop only the text area.',
+                            'સારા પરિણામ માટે ફક્ત લખાણનો ભાગ ક્રોપ કરો.',
+                            'बेहतर नतीजे के लिए केवल टेक्स्ट वाला भाग क्रॉप रखें।'
+                          )}
                     </span>
                     <button
                       type="button"
@@ -960,7 +1058,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-blue-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-900 hover:bg-blue-100 shrink-0"
                     >
                       <X className="h-3 w-3" />
-                      रद्द करें
+                      {t.cancel}
                     </button>
                   </div>
                 </div>
@@ -980,13 +1078,25 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                     <div className="min-w-0">
                       <p className="font-semibold">
                         {lowConfidenceDraft.needsManualLangChoice
-                          ? 'फ़ोटो की भाषा चुनकर तुरंत स्कैन करें'
-                          : `पहचान थोड़ी धुंधली रही (स्पष्टता ${lowConfidenceDraft.confidence}%)`}
+                          ? uiMsg(
+                              'Pick the photo language to scan directly',
+                              'ફોટોની ભાષા પસંદ કરી તરત સ્કેન કરો',
+                              'फ़ोटो की भाषा चुनकर तुरंत स्कैन करें'
+                            )
+                          : uiMsg(
+                              `Text may be slightly unclear (clarity ${lowConfidenceDraft.confidence}%)`,
+                              `ઓળખ થોડી ઝાંખી રહી (સ્પષ્ટતા ${lowConfidenceDraft.confidence}%)`,
+                              `पहचान थोड़ी धुंधली रही (स्पष्टता ${lowConfidenceDraft.confidence}%)`
+                            )}
                       </p>
                       <p className="mt-0.5 text-[11px] text-amber-900 leading-relaxed break-words">
                         {lowConfidenceDraft.needsManualLangChoice
                           ? lowConfidenceDraft.noticeHi
-                          : 'अगर शब्द गलत दिखें तो सही भाषा चुनें, फ़ोटो क्रॉप करें, या नीचे सही करके पढ़ें:'}
+                          : uiMsg(
+                              'If any words look wrong, pick the right language, crop tighter, or edit below:',
+                              'જો શબ્દો ખોટા દેખાય તો સાચી ભાષા પસંદ કરો, ક્રોપ કરો, અથવા નીચે સુધારીને વાંચો:',
+                              'अगर शब्द गलत दिखें तो सही भाषा चुनें, फ़ोटो क्रॉप करें, या नीचे सही करके पढ़ें:'
+                            )}
                       </p>
                     </div>
                   </div>
@@ -1009,7 +1119,9 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         onClick={() => {
                           const txt = lowConfidenceDraft.text.trim();
                           if (!txt) return;
-                          const firstLine = txt.split('\n')[0]?.trim() || 'स्कैन किया गया पाठ';
+                          const firstLine =
+                            txt.split('\n')[0]?.trim() ||
+                            uiMsg('Scanned Lesson', 'સ્કેન કરેલ પાઠ', 'स्कैन किया गया पाठ');
                           const title =
                             firstLine.length > 36 ? `${firstLine.slice(0, 36)}...` : firstLine;
                           onChapterReady(
@@ -1023,7 +1135,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        यह टेक्स्ट पढ़ें
+                        {uiMsg('Read This Text', 'આ ટેક્સ્ટ વાંચો', 'यह टेक्स्ट पढ़ें')}
                       </button>
                       <button
                         type="button"
@@ -1038,7 +1150,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         }
                         className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100"
                       >
-                        दोबारा स्कैन
+                        {uiMsg('Rescan', 'ફરી સ્કેન', 'दोबारा स्कैन')}
                       </button>
                     </div>
                   )}
@@ -1049,7 +1161,11 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
               {showQuickLangPicker && !isProcessing && (
                 <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5">
                   <p className="text-[11px] font-semibold text-emerald-950">
-                    तेज़ सीधा स्कैन (बिना ऑटो-डिटेक्ट इंतज़ार के):
+                    {uiMsg(
+                      'Fast direct scan (skip auto-detect):',
+                      'ઝડપી સીધો સ્કેન (ઓટો-ઓળખ વગર):',
+                      'तेज़ सीधा स्कैन (बिना ऑटो-डिटेक्ट इंतज़ार के):'
+                    )}
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {QUICK_RETRY_LANGS.map((lang) => (
@@ -1063,7 +1179,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                             : 'border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100'
                         }`}
                       >
-                        {lang.label}
+                        {uiMsg(lang.labelEn, lang.labelGu, lang.labelHi)}
                       </button>
                     ))}
                   </div>

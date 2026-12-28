@@ -33,6 +33,8 @@ export interface ImportLibraryResult {
   addedChapters: number;
   addedWords: number;
   messageHi: string;
+  messageEn?: string;
+  messageGu?: string;
 }
 
 const CHAPTERS_KEY = 'padhoguide_chapters_v1';
@@ -167,6 +169,8 @@ export function useLocalLibrary() {
         addedChapters: 0,
         addedWords: 0,
         messageHi: 'यह फ़ाइल सही ReadMaster बैकअप (JSON) नहीं है।',
+        messageEn: 'This file is not a valid ReadMaster backup (JSON).',
+        messageGu: 'આ ફાઇલ માન્ય ReadMaster બેકઅપ (JSON) નથી.',
       };
     }
 
@@ -176,6 +180,8 @@ export function useLocalLibrary() {
         addedChapters: 0,
         addedWords: 0,
         messageHi: 'बैकअप फ़ाइल खाली या खराब है।',
+        messageEn: 'The backup file is empty or corrupted.',
+        messageGu: 'બેકઅપ ફાઇલ ખાલી અથવા ખરાબ છે.',
       };
     }
 
@@ -190,6 +196,8 @@ export function useLocalLibrary() {
         addedChapters: 0,
         addedWords: 0,
         messageHi: 'इस बैकअप फ़ाइल में कोई किताब, पाठ या शब्द नहीं मिला।',
+        messageEn: 'No books, lessons, or words were found in this backup file.',
+        messageGu: 'આ બેકઅપ ફાઇલમાં કોઈ પુસ્તક, પાઠ કે શબ્દ મળ્યા નથી.',
       };
     }
 
@@ -275,6 +283,8 @@ export function useLocalLibrary() {
       addedChapters,
       addedWords,
       messageHi: `बैकअप जुड़ गया: ${addedChapters} नए पाठ और ${addedWords} नए शब्द जोड़े गए।`,
+      messageEn: `Backup imported: ${addedChapters} new lesson(s) and ${addedWords} new word(s) added.`,
+      messageGu: `બેકઅપ ઉમેરાયું: ${addedChapters} નવા પાઠ અને ${addedWords} નવા શબ્દો ઉમેરાયા.`,
     };
   }, []);
 

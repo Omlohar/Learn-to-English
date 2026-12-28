@@ -4,8 +4,7 @@ import { useUiLang } from '../engine/uiLang';
 
 export const ABOUT_FIRM_NAME = 'X Digital Solution';
 export const ABOUT_EMAIL = 'om100.lohar@gmail.com';
-export const ABOUT_LOGO_URL =
-  '/assets/aistudio/Screenshot_2026-08-07-14-00-14-515-edit_com.google.android.googlequicksearchbox_e7742995.jpg';
+export const ABOUT_LOGO_URL = './readmaster-192.png';
 
 interface AboutModalProps {
   isOpen: boolean;
