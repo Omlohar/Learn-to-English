@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Bookmark,
   BookmarkCheck,
   Check,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  SpellCheck2,
   Square,
   Volume2,
   X,
@@ -58,8 +60,12 @@ import {
 } from '../engine/translator';
 import { SpeechMode, useOfflineSpeech } from '../hooks/useOfflineSpeech';
 import { useUiLang } from '../engine/uiLang';
+import { loadReaderViewMode, saveReaderViewMode, splitOversizedTextBlocks } from '../engine/spelling';
+import { BookPageView } from './BookPageView';
 
 export interface ReaderBookContext {
+  bookId?: string;
+  chapterId?: string;
   bookTitle: string;
   chapterIndex: number;
   totalChapters: number;
@@ -79,7 +85,10 @@ interface ChapterReaderProps {
   rawText: string;
   sourceImage?: string | null;
   preferOnline?: boolean;
+  connectionMode?: 'auto' | 'online' | 'offline';
+  onChangeConnectionMode?: (mode: 'auto' | 'online' | 'offline') => void;
   targetLang?: TargetLangCode;
+  onChangeTargetLang?: (lang: TargetLangCode) => void;
   sourceLang?: SourceLangCode;
   sourceNotice?: string | null;
   bookContext?: ReaderBookContext;
@@ -103,7 +112,10 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   rawText,
   sourceImage = null,
   preferOnline = false,
+  connectionMode = 'auto',
+  onChangeConnectionMode,
   targetLang = 'hi',
+  onChangeTargetLang,
   sourceLang = 'en',
   sourceNotice = null,
   bookContext,
@@ -132,6 +144,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     isEnglishSource || sourceLang === 'sa' || Boolean(srcInfo.onlineTtsCode);
   const pronIsDeva = langInfo.isDevanagari || !langInfo.translitPronToOwnScript;
   const pronIsRtl = Boolean(langInfo.translitPronToOwnScript && langInfo.rtl);
+  const [viewMode, setViewMode] = useState<'book' | 'study'>(() => loadReaderViewMode());
   const [activePane, setActivePane] = useState<ReaderPane>('all');
   const [onlineHindiMap, setOnlineHindiMap] = useState<Record<string, string>>({});
   const [onlineWordMap, setOnlineWordMap] = useState<Record<string, string>>({});
@@ -172,8 +185,14 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   const targetLangRef = useRef<TargetLangCode>(targetLang);
   const sourceLangRef = useRef<SourceLangCode>(sourceLang);
   const wordLookupSeqRef = useRef(0);
+  const requestedPageSentsRef = useRef<Set<string>>(new Set());
   targetLangRef.current = targetLang;
   sourceLangRef.current = sourceLang;
+
+  const switchViewMode = useCallback((next: 'book' | 'study') => {
+    setViewMode(next);
+    saveReaderViewMode(next);
+  }, []);
 
   useEffect(() => {
     try {
@@ -212,6 +231,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     speakWord,
     speakWordSlowRepeat,
     speakWordBreakdown,
+    spellWordAloud,
     speakWordInHindi,
     speakHindiBlock,
     speakEnglishTest,
@@ -225,14 +245,16 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
   } = useOfflineSpeech(preferOnline, targetLang, sourceLang, uiLang);
 
   const offlineParagraphs: TranslatedParagraph[] = useMemo(() => {
-    const blocks = splitIntoParagraphsForSource(rawText, sourceLang);
+    const rawBlocks = splitIntoParagraphsForSource(rawText, sourceLang);
+    const blocks = rawBlocks.flatMap((b) => splitOversizedTextBlocks(b, 1400));
     return blocks.map((block, idx) => translateParagraphForSource(block, idx, sourceLang));
   }, [rawText, sourceLang]);
 
   const offlineLines: TranslatedLine[] = useMemo(() => {
+    if (viewMode === 'book' && !showLineMode) return [];
     const rawLines = splitIntoReadableLinesForSource(rawText, sourceLang);
     return rawLines.map((line, idx) => translateLineForSource(line, idx, sourceLang));
-  }, [rawText, sourceLang]);
+  }, [rawText, showLineMode, sourceLang, viewMode]);
 
   // Normalize whitespace consistently so multi-line scanned sentences always match cache keys
   const normKey = (s: string) => s.replace(/\s+/g, ' ').trim();
@@ -270,10 +292,15 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     wordLookupSeqRef.current += 1;
   }, [targetLang, sourceLang, offlineParagraphs, offlineLines, stop]);
 
-  // Fetch sentence translations first (never flood the API with wrapped lines unless line mode is open)
+  // Reset page translation deduplication when text, language pair, or retry nonce changes
   useEffect(() => {
-    if (!preferOnline) {
-      setIsEnhancingOnline(false);
+    requestedPageSentsRef.current.clear();
+  }, [rawText, targetLang, sourceLang, onlineRetryNonce, preferOnline]);
+
+  // Fetch sentence translations first (skipped in book view where current page translates on demand)
+  useEffect(() => {
+    if (!preferOnline || viewMode === 'book') {
+      if (!preferOnline) setIsEnhancingOnline(false);
       return;
     }
     const sentenceSet = new Set<string>();
@@ -316,6 +343,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     targetLang,
     sourceLang,
     onlineRetryNonce,
+    viewMode,
   ]);
 
   // Only batch-fetch word meanings when the user actually opens the Words drawer
@@ -893,6 +921,183 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
     return offsets;
   }, [paragraphs]);
 
+  const chapterKey = bookContext
+    ? `${bookContext.bookId || bookContext.bookTitle}:${bookContext.chapterId || bookContext.chapterIndex}:${title}`
+    : `single:${title}`;
+
+  const handleRequestPageTranslation = useCallback(
+    (sentences: string[]) => {
+      if (!preferOnline) return;
+      if ((sourceLang as string) === (targetLang as string)) return;
+      const missing = Array.from(
+        new Set(
+          sentences
+            .map((s) => normKey(s))
+            .filter(
+              (k) => k && !onlineHindiMap[k] && !requestedPageSentsRef.current.has(k)
+            )
+        )
+      );
+      if (missing.length === 0) return;
+      for (const k of missing) requestedPageSentsRef.current.add(k);
+      const reqLang = targetLang;
+      const reqSrc = sourceLang;
+      setIsEnhancingOnline(true);
+      translateSentencesOnline(missing, undefined, reqLang, reqSrc)
+        .then((map) => {
+          if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
+          if (Object.keys(map).length > 0) {
+            setOnlineHindiMap((prev) => ({ ...prev, ...map }));
+          }
+        })
+        .finally(() => {
+          if (targetLangRef.current === reqLang && sourceLangRef.current === reqSrc) {
+            setIsEnhancingOnline(false);
+          }
+        });
+    },
+    [onlineHindiMap, preferOnline, sourceLang, targetLang]
+  );
+
+  const handlePlayBookPage = useCallback(
+    (startParaIdx: number, startSentIdx: number, totalSents: number) => {
+      unlockOnlineAudio();
+      const paraBlocks = paragraphs.map((p) => p.english);
+      const paraHindiBlocks = paragraphs.map((p) => p.hindi);
+      const paraHindiSents = paragraphs.map((p) => p.sentences.map((s) => s.hindi));
+      const effectiveMode: SpeechMode =
+        (sourceLang as string) === (targetLang as string) ? 'en' : speechMode;
+      playFrom(
+        paraBlocks,
+        startParaIdx,
+        Math.max(0, startSentIdx),
+        Math.max(1, totalSents),
+        paraHindiBlocks,
+        effectiveMode,
+        paraHindiSents
+      );
+    },
+    [paragraphs, playFrom, sourceLang, speechMode, targetLang]
+  );
+
+  if (viewMode === 'book' && !isEditing) {
+    return (
+      <div
+        ref={readerContainerRef}
+        className="w-full max-w-full min-w-0 overflow-x-hidden flex-1 flex flex-col"
+      >
+        <BookPageView
+          chapterKey={chapterKey}
+          title={title}
+          bookId={bookContext?.bookId}
+          chapterId={bookContext?.chapterId}
+          bookTitle={bookContext?.bookTitle}
+          chapterIndexLabel={
+            bookContext
+              ? bookContext.indexLabel ||
+                `${bookContext.chapterIndex + 1}/${bookContext.totalChapters}`
+              : undefined
+          }
+          pageBadgeLabel={bookContext?.pageLabel}
+          paragraphs={paragraphs}
+          sourceLang={sourceLang}
+          targetLang={targetLang}
+          connectionMode={connectionMode}
+          onChangeConnectionMode={onChangeConnectionMode}
+          onChangeTargetLang={onChangeTargetLang}
+          preferOnline={preferOnline}
+          isTranslatingOnline={isEnhancingOnline}
+          selectedWord={selectedWord}
+          isLookingUpWord={isLookingUpWord}
+          isSpeakingAll={isSpeakingAll}
+          isPaused={isPaused}
+          speechSupported={speechSupported}
+          speechMode={speechMode}
+          onChangeSpeechMode={setSpeechMode}
+          activeSentenceRange={activeSentenceRange}
+          activeWordCharIndex={activeWordCharIndex}
+          hasPrevChapter={bookContext?.hasPrev}
+          hasNextChapter={bookContext?.hasNext}
+          isCompleted={bookContext?.isCompleted}
+          justSaved={justSaved}
+          onBack={() => {
+            stop();
+            if (bookContext) {
+              bookContext.onBackToBook();
+            } else {
+              onBackToScan();
+            }
+          }}
+          onEdit={() => {
+            setDraftTitle(title);
+            setDraftText(rawText);
+            setIsEditing(true);
+          }}
+          onSaveChapter={handleSaveToLibrary}
+          onToggleComplete={bookContext?.onToggleComplete}
+          onPrevChapter={bookContext?.onPrev}
+          onNextChapter={bookContext?.onNext}
+          onWordTap={(token, loc) => handleWordClick(token, loc)}
+          onCloseWord={() => setSelectedWord(null)}
+          onSpeakWordSlow={(w) => speakWordSlowRepeat(w)}
+          onSpeakWordParts={(chunks, w) => speakWordBreakdown(chunks, w)}
+          onSpellWord={(w) => spellWordAloud(w)}
+          onSpeakWordMeaning={async (tok) => {
+            unlockOnlineAudio();
+            const reqLang = targetLang;
+            const reqSrc = sourceLang;
+            const reqSeq = ++wordLookupSeqRef.current;
+            const targetClean = tok.clean;
+            let meaning = tok.hindi;
+            let found = tok.foundInDict;
+            if (!found && preferOnline && targetClean) {
+              setIsLookingUpWord(true);
+              const fetched = await translateWordOnline(
+                targetClean,
+                undefined,
+                reqLang,
+                reqSrc
+              );
+              if (wordLookupSeqRef.current === reqSeq) setIsLookingUpWord(false);
+              if (targetLangRef.current !== reqLang || sourceLangRef.current !== reqSrc) return;
+              if (fetched) {
+                meaning = fetched;
+                found = true;
+                setOnlineWordMap((prev) => ({ ...prev, [targetClean]: fetched }));
+                if (wordLookupSeqRef.current === reqSeq) {
+                  setSelectedWord((curr) =>
+                    curr && curr.clean === targetClean
+                      ? { ...curr, hindi: fetched, foundInDict: true }
+                      : curr
+                  );
+                }
+              }
+            }
+            if (targetLangRef.current !== reqLang) return;
+            speakWordInHindi(targetClean, meaning, found);
+          }}
+          onPlayPage={handlePlayBookPage}
+          onPause={pause}
+          onResume={() => {
+            unlockOnlineAudio();
+            const paraBlocks = paragraphs.map((p) => p.english);
+            const paraHindiBlocks = paragraphs.map((p) => p.hindi);
+            const paraHindiSents = paragraphs.map((p) => p.sentences.map((s) => s.hindi));
+            resume(paraBlocks, paraHindiBlocks, paraHindiSents);
+          }}
+          onStop={stop}
+          onRequestPageTranslation={handleRequestPageTranslation}
+          isWordSaved={isWordSaved}
+          onToggleSaveWord={onToggleSaveWord}
+          onSwitchToStudy={() => {
+            stop();
+            switchViewMode('study');
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div ref={readerContainerRef} className="w-full max-w-full min-w-0 overflow-x-hidden space-y-2.5 pb-12">
       {/* Compact Mobile Top Controls */}
@@ -920,6 +1125,17 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                stop();
+                switchViewMode('book');
+              }}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              {uiMsg('Book', 'પુસ્તક', 'किताब पेज')}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1636,6 +1852,16 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
 
                 {speechSupported && (
                   <div className="flex flex-wrap items-center gap-1.5 border-t border-blue-200/70 pt-2">
+                    {isEnglishSource && (
+                      <button
+                        type="button"
+                        onClick={() => spellWordAloud(selectedWord.clean)}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg bg-indigo-700 px-2.5 text-[11px] font-semibold text-white hover:bg-indigo-800 whitespace-nowrap"
+                      >
+                        <SpellCheck2 className="h-3 w-3" />
+                        {uiMsg('Spell', 'સ્પેલિંગ', 'स्पेलिंग')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => speakWordSlowRepeat(selectedWord.clean)}

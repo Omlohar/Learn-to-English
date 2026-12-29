@@ -352,18 +352,23 @@ function resolveCoreAndSuffix(clean: string, pron: string): ResolvedWord | null 
       };
     }
   }
-  if (clean.endsWith('ing') && clean.length > 5) {
+  if (clean.endsWith('ing') && clean.length >= 5) {
     const s1 = clean.slice(0, -3);
     const s2 = s1 + 'e';
     const s3 = s1.length > 2 && s1[s1.length - 1] === s1[s1.length - 2] ? s1.slice(0, -1) : '';
     const match = [s1, s2, s3].find((s) => s && LEXICON[s]);
     if (match) {
+      const baseEntry = LEXICON[match];
+      const entry =
+        match === 'do' && baseEntry.pos === 'aux'
+          ? { ...baseEntry, pos: 'v' as const }
+          : baseEntry;
       return {
         clean,
         base: match,
-        entry: LEXICON[match],
+        entry,
         tense: 'ing',
-        hindi: LEXICON[match].hi,
+        hindi: entry.hi,
         pron,
         foundInDict: true,
       };
@@ -721,9 +726,22 @@ function conjugateVerbToHindi(
 
   const stemInfinitive = rawHi.endsWith('ना') ? rawHi.slice(0, -2) : rawHi;
 
+  const isYou = subjClean === 'you';
+
   // Modal + Verb
   if (auxSet.has('can')) {
-    return `${negPrefix}${stemInfinitive} ${isPluralOrRespect ? 'सकते हैं' : fem ? 'सकती है' : 'सकता है'}`;
+    const canSuffix = isI
+      ? fem
+        ? 'सकती हूँ'
+        : 'सकता हूँ'
+      : isYou
+        ? 'सकते हो'
+        : isPluralOrRespect
+          ? 'सकते हैं'
+          : fem
+            ? 'सकती है'
+            : 'सकता है';
+    return `${negPrefix}${stemInfinitive} ${canSuffix}`;
   }
   if (auxSet.has('could')) {
     return `${negPrefix}${stemInfinitive} ${isPluralOrRespect ? 'सके' : fem ? 'सकी' : 'सका'}`;
@@ -735,7 +753,40 @@ function conjugateVerbToHindi(
     return `${negPrefix}${stemInfinitive} ${fem ? 'सकती है' : 'सकता है'}`;
   }
   if (auxSet.has('will') || auxSet.has('shall')) {
-    return `${negPrefix}${stemInfinitive}${isPluralOrRespect ? 'ेंगे' : fem ? 'ेगी' : 'ेगा'}`;
+    if (stemInfinitive === 'हो') {
+      return `${negPrefix}${isI ? (fem ? 'होऊँगी' : 'होऊँगा') : isYou ? 'होगे' : isPluralOrRespect ? 'होंगे' : fem ? 'होगी' : 'होगा'}`;
+    }
+    if (stemInfinitive === 'दे') {
+      return `${negPrefix}${isI ? (fem ? 'दूँगी' : 'दूँगा') : isYou ? 'दोगे' : isPluralOrRespect ? 'देंगे' : fem ? 'देगी' : 'देगा'}`;
+    }
+    if (stemInfinitive === 'ले') {
+      return `${negPrefix}${isI ? (fem ? 'लूँगी' : 'लूँगा') : isYou ? 'लोगे' : isPluralOrRespect ? 'लेंगे' : fem ? 'लेगी' : 'लेगा'}`;
+    }
+    const needsGlide = /[आाओोऊूईी]$/.test(stemInfinitive);
+    const futureSuffix = isI
+      ? needsGlide
+        ? fem
+          ? 'ऊँगी'
+          : 'ऊँगा'
+        : fem
+          ? 'ूँगी'
+          : 'ूँगा'
+      : isYou
+        ? needsGlide
+          ? 'ओगे'
+          : 'ोगे'
+        : isPluralOrRespect
+          ? needsGlide
+            ? 'एँगे'
+            : 'ेंगे'
+          : fem
+            ? needsGlide
+              ? 'एगी'
+              : 'ेगी'
+            : needsGlide
+              ? 'एगा'
+              : 'ेगा';
+    return `${negPrefix}${stemInfinitive}${futureSuffix}`;
   }
   if (auxSet.has('would')) {
     return `${negPrefix}${stemInfinitive}${suffixTa} ${fem ? 'थी' : 'था'}`;
@@ -746,7 +797,18 @@ function conjugateVerbToHindi(
     if (auxSet.has('was') || auxSet.has('were')) {
       return `${negPrefix}${stemInfinitive}${isPluralOrRespect ? ' रहे थे' : fem ? ' रही थी' : ' रहा था'}`;
     }
-    return `${negPrefix}${stemInfinitive}${isPluralOrRespect ? ' रहे हैं' : isI ? ' रहा हूँ' : fem ? ' रही है' : ' रहा है'}`;
+    const contSuffix = isYou
+      ? ' रहे हो'
+      : isPluralOrRespect
+        ? ' रहे हैं'
+        : isI
+          ? fem
+            ? ' रही हूँ'
+            : ' रहा हूँ'
+          : fem
+            ? ' रही है'
+            : ' रहा है';
+    return `${negPrefix}${stemInfinitive}${contSuffix}`;
   }
 
   // Perfect
@@ -945,6 +1007,54 @@ function translateClauseToHindi(clause: string, ctx: ClauseContext = {}): Clause
       curr.entry = LEXICON.pack;
       curr.hindi = LEXICON.pack.hi;
     }
+  }
+
+  // Handle negative imperatives like "Don't forget to close the door." / "Do not go there."
+  if (resolved.length >= 3 && resolved[0].clean === 'do' && resolved[1].clean === 'not') {
+    const rest = resolved.slice(2);
+    const firstVerb = rest[0];
+    const toIdx = rest.findIndex((w, idx) => idx > 0 && w.clean === 'to');
+    if (toIdx >= 1 && rest[toIdx + 1]) {
+      const innerVerb = rest[toIdx + 1];
+      const innerObjTokens = rest
+        .slice(toIdx + 2)
+        .filter((w) => !['the', 'a', 'an'].includes(w.clean));
+      const innerObjHi = applyNounModifiersAgreement(
+        innerObjTokens.map((w) => w.hindi).filter(Boolean)
+      ).join(' ');
+      const innerVerbHi = innerVerb.entry?.hi || innerVerb.hindi;
+      const outerVerbHi = firstVerb.entry?.hi || firstVerb.hindi;
+      const parts = [innerObjHi, innerVerbHi, 'मत', outerVerbHi].filter(Boolean);
+      return {
+        hindi: parts.join(' ').replace(/\s+/g, ' ').trim(),
+        isFem: false,
+        isPlural: false,
+        subjClean: 'you',
+      };
+    }
+    const objTokens = rest.slice(1).filter((w) => !['the', 'a', 'an'].includes(w.clean));
+    const objHi = applyNounModifiersAgreement(
+      objTokens.map((w) => w.hindi).filter(Boolean)
+    ).join(' ');
+    const baseHi = firstVerb.entry?.hi || firstVerb.hindi;
+    const stemCmd = baseHi.endsWith('ना') ? baseHi.slice(0, -2) : '';
+    const cmdHi = !stemCmd
+      ? baseHi
+      : stemCmd === 'दे'
+        ? 'दो'
+        : stemCmd === 'ले'
+          ? 'लो'
+          : stemCmd === 'हो'
+            ? 'हो'
+            : /[आाओोऊूईी]$/.test(stemCmd)
+              ? `${stemCmd}ओ`
+              : `${stemCmd}ो`;
+    return {
+      hindi: [objHi, 'मत', cmdHi].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim(),
+      isFem: false,
+      isPlural: false,
+      subjClean: 'you',
+    };
   }
 
   let yesNoPrefix = '';
@@ -1265,9 +1375,9 @@ function translateClauseToHindi(clause: string, ctx: ClauseContext = {}): Clause
 
   // Predicate adjective agreement ONLY for linking/copular verbs ("shadows are very long" -> "लंबी", "she was tired" -> "थकी हुई")
   const LINKING_VERBS = new Set(['be', 'become', 'seem', 'appear', 'look', 'feel', 'stay', 'remain']);
-  const isLinkingClause = verbCluster.some(
-    (v) => v.entry?.pos === 'aux' || LINKING_VERBS.has(v.base)
-  );
+  const isLinkingClause =
+    verbCluster.length > 0 &&
+    verbCluster.every((v) => v.entry?.pos === 'aux' || LINKING_VERBS.has(v.base));
   if (isLinkingClause && (isSubjFeminine || isSubjPlural)) {
     for (const ch of adjustedPostChunks) {
       if (ch.role === 'other') {

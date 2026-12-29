@@ -19,6 +19,7 @@ import {
 } from './engine/languages';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { detectScriptOverride } from './engine/sourceDetect';
+import { loadLastReadBookmark } from './engine/spelling';
 import { UI_LANG_OPTIONS, UiLang, useUiLang } from './engine/uiLang';
 
 type ActiveTab = 'scan' | 'read' | 'library';
@@ -188,6 +189,8 @@ export default function App() {
   const readerBookContext: ReaderBookContext | undefined =
     activeBookObj && activeBookChapter && activeBookChapterIdx >= 0
       ? {
+          bookId: activeBookObj.id,
+          chapterId: activeBookChapter.id,
           bookTitle: activeBookObj.title,
           chapterIndex: activeBookChapterIdx,
           totalChapters: activeBookObj.chapters.length,
@@ -243,7 +246,8 @@ export default function App() {
     <div className="min-h-[100dvh] w-full bg-slate-200/90 sm:bg-slate-50 flex items-center justify-center sm:items-stretch sm:justify-stretch p-1.5 sm:p-0">
       {/* 4-Sided Mobile Frame on Phone (<640px); Edge-to-Edge Full App on Tablet & Laptop */}
       <div className="relative flex h-[calc(100dvh-12px)] sm:h-[100dvh] w-full max-w-[440px] sm:max-w-none flex-col overflow-hidden rounded-[26px] sm:rounded-none border-[5px] sm:border-0 border-slate-900 bg-slate-50 shadow-2xl sm:shadow-none ring-1 sm:ring-0 ring-slate-950/20">
-        {/* Compact Top Bar */}
+        {/* Compact Top Bar (hidden while reading for full-page printed-book immersion) */}
+        {activeTab !== 'read' && (
         <header className="shrink-0 border-b border-slate-200 bg-white">
           <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-1.5 px-2.5 sm:px-5 py-1.5 sm:py-2.5 min-w-0">
             <button
@@ -310,23 +314,27 @@ export default function App() {
             </div>
           </div>
         </header>
+        )}
 
-        {/* Main Viewport — zero outer scroll on scan & library; smooth vertical reading on read */}
+        {/* Main Viewport — full-bleed book page on read; zero outer scroll on scan & library */}
         <main
-          className={`flex-1 min-h-0 overflow-x-hidden px-2 sm:px-5 py-1.5 sm:py-3 ${
-            activeTab === 'read' ? 'overflow-y-auto' : 'overflow-hidden flex flex-col'
+          className={`flex-1 min-h-0 overflow-x-hidden ${
+            activeTab === 'read'
+              ? 'overflow-y-auto px-0 py-0 sm:px-5 sm:py-3 flex flex-col'
+              : 'overflow-hidden flex flex-col px-2 sm:px-5 py-1.5 sm:py-3'
           }`}
         >
           <div
-            className={`mx-auto w-full max-w-6xl min-w-0 ${
-              activeTab === 'read' ? '' : 'flex flex-1 min-h-0 flex-col gap-1.5 sm:gap-2.5'
+            className={`mx-auto w-full min-w-0 ${
+              activeTab === 'read'
+                ? 'max-w-6xl flex-1 flex flex-col'
+                : 'max-w-6xl flex flex-1 min-h-0 flex-col gap-1.5 sm:gap-2.5'
             }`}
           >
-            {/* Single-Row Compact Language & Connection Mode Bar */}
+            {/* Single-Row Compact Language & Connection Mode Bar (hidden while reading book page) */}
+            {activeTab !== 'read' && (
             <div
-              className={`${
-                activeTab === 'read' ? 'mb-2' : 'shrink-0'
-              } flex items-center gap-1 sm:gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1 sm:px-3 sm:py-1.5 w-full min-w-0`}
+              className="shrink-0 flex items-center gap-1 sm:gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1 sm:px-3 sm:py-1.5 w-full min-w-0"
             >
               {/* Mobile 1-tap Mode Pill (cycles ऑटो -> ऑनलाइन -> ऑफ़लाइन) */}
               <button
@@ -395,10 +403,6 @@ export default function App() {
                     onChange={(e) => {
                       const next = e.target.value as SourceLangSelection;
                       setSourceSelection(next);
-                      if (next !== 'auto' && activeTab === 'read') {
-                        setActiveSourceLang(next);
-                        setSourceNotice(null);
-                      }
                     }}
                     className="h-7 w-full min-w-0 sm:w-auto sm:max-w-[155px] rounded-lg border border-blue-200 bg-blue-50/70 px-1.5 sm:px-2 text-[10px] sm:text-xs font-semibold text-blue-900 focus:border-blue-700 focus:bg-white focus:outline-none"
                   >
@@ -469,25 +473,62 @@ export default function App() {
                 </div>
               </div>
             </div>
-
-            {activeTab === 'scan' && (
-              <PhotoScannerWorkspace
-                onOpenCamera={() => setCameraOpen(true)}
-                selectedImage={selectedImage}
-                pendingAutoScan={pendingAutoScan}
-                onClearPendingAutoScan={() => setPendingAutoScan(false)}
-                onImageSelected={(img, autoScan = false) => {
-                  setSelectedImage(img);
-                  setPendingAutoScan(Boolean(img && autoScan));
-                }}
-                targetLang={targetLang}
-                sourceSelection={sourceSelection}
-                onSelectSourceLang={(lang) => setSourceSelection(lang)}
-                preferOnline={effectiveOnline}
-                onChapterReady={handleChapterReady}
-                onOpenBooks={() => setActiveTab('library')}
-              />
             )}
+
+            {activeTab === 'scan' && (() => {
+              const lastRead = loadLastReadBookmark();
+              const validBook =
+                lastRead?.bookId && lastRead?.chapterId
+                  ? books.find(
+                      (b) =>
+                        b.id === lastRead.bookId &&
+                        b.chapters.some((c) => c.id === lastRead.chapterId)
+                    )
+                  : null;
+              return (
+                <>
+                  {lastRead && validBook && lastRead.bookId && lastRead.chapterId && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenBookChapter(lastRead.bookId!, lastRead.chapterId!)}
+                      className="shrink-0 flex w-full items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-left hover:bg-indigo-100 transition-colors"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <BookOpen className="h-3.5 w-3.5 shrink-0 text-indigo-700" />
+                        <span className="truncate text-[11px] font-semibold text-indigo-950">
+                          {uiLang === 'en'
+                            ? 'Continue:'
+                            : uiLang === 'gu'
+                              ? 'ચાલુ રાખો:'
+                              : 'जारी रखें:'}{' '}
+                          {lastRead.title}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[10px] font-bold text-indigo-700 tabular-nums whitespace-nowrap">
+                        {uiLang === 'en' ? 'Pg' : uiLang === 'gu' ? 'પૃ.' : 'पेज'}{' '}
+                        {lastRead.pageIndex + 1}/{lastRead.totalPages}
+                      </span>
+                    </button>
+                  )}
+                  <PhotoScannerWorkspace
+                    onOpenCamera={() => setCameraOpen(true)}
+                    selectedImage={selectedImage}
+                    pendingAutoScan={pendingAutoScan}
+                    onClearPendingAutoScan={() => setPendingAutoScan(false)}
+                    onImageSelected={(img, autoScan = false) => {
+                      setSelectedImage(img);
+                      setPendingAutoScan(Boolean(img && autoScan));
+                    }}
+                    targetLang={targetLang}
+                    sourceSelection={sourceSelection}
+                    onSelectSourceLang={(lang) => setSourceSelection(lang)}
+                    preferOnline={effectiveOnline}
+                    onChapterReady={handleChapterReady}
+                    onOpenBooks={() => setActiveTab('library')}
+                  />
+                </>
+              );
+            })()}
 
             {activeTab === 'read' && (
               <ChapterReader
@@ -498,7 +539,10 @@ export default function App() {
                 rawText={currentText}
                 sourceImage={currentSourceImage}
                 preferOnline={effectiveOnline}
+                connectionMode={connectionMode}
+                onChangeConnectionMode={setConnectionMode}
                 targetLang={targetLang}
+                onChangeTargetLang={setTargetLang}
                 sourceLang={activeSourceLang}
                 sourceNotice={sourceNotice}
                 bookContext={readerBookContext}
@@ -611,6 +655,7 @@ export default function App() {
             </button>
           </div>
 
+          {activeTab !== 'read' && (
           <div className="border-t border-slate-100 bg-slate-50">
             <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2 px-3 py-1 text-[10px] leading-tight text-slate-600">
               <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
@@ -633,6 +678,7 @@ export default function App() {
               </button>
             </div>
           </div>
+          )}
         </nav>
       </div>
 

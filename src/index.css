@@ -4,6 +4,7 @@
   :root {
     --font-display: 'Outfit', 'Noto Sans Devanagari', system-ui, sans-serif;
     --font-sans: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-book: 'Lora', 'Noto Serif Devanagari', Georgia, serif;
     color-scheme: light;
   }
 
@@ -19,6 +20,287 @@
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
   }
+
+  .font-book {
+    font-family: var(--font-book);
+  }
+}
+
+/* Printed-book paper surfaces (explicit contrast independent of app shell theme) */
+.book-paper-white {
+  background-color: #ffffff;
+  color: #1c1917;
+  border-color: #e7e5e4;
+}
+.book-paper-cream {
+  background-color: #f8f2e4;
+  color: #2b2116;
+  border-color: #e4d8c0;
+}
+.book-paper-dark {
+  background-color: #141821;
+  color: #e8e2d6;
+  border-color: #263042;
+}
+.book-paper-white .book-muted { color: #6e6760; }
+.book-paper-cream .book-muted { color: #7b664f; }
+.book-paper-dark .book-muted { color: #96a0b2; }
+.book-paper-white .book-pron { color: #1d4ed8; }
+.book-paper-cream .book-pron { color: #1e40af; }
+.book-paper-dark .book-pron { color: #93c5fd; }
+.book-paper-white .book-meaning {
+  color: #3f4b44;
+  border-left-color: #cbd5e1;
+  background-color: transparent;
+}
+.book-paper-cream .book-meaning {
+  color: #4f4335;
+  border-left-color: #cbbba0;
+  background-color: transparent;
+}
+.book-paper-dark .book-meaning {
+  color: #b7c2d0;
+  border-left-color: #3b4860;
+  background-color: transparent;
+}
+.book-paper-white .book-divider { border-color: #ece9e3; }
+.book-paper-cream .book-divider { border-color: #e3d6bc; }
+.book-paper-dark .book-divider { border-color: #242e40; }
+.book-paper-white .book-word-btn:hover { background-color: #f3f1ed; }
+.book-paper-cream .book-word-btn:hover { background-color: #efe5cf; }
+.book-paper-dark .book-word-btn:hover { background-color: rgba(148, 163, 184, 0.16); }
+.book-paper-white .book-spoken {
+  background-color: #fde68a;
+  color: #1c1917;
+  border-bottom: 3px solid #d97706;
+  padding-bottom: 1px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.book-paper-cream .book-spoken {
+  background-color: #fcd34d;
+  color: #2b2116;
+  border-bottom: 3px solid #b45309;
+  padding-bottom: 1px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.book-paper-dark .book-spoken {
+  background-color: rgba(245, 158, 11, 0.36);
+  color: #fef3c7;
+  border-bottom: 3px solid #fbbf24;
+  padding-bottom: 1px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.book-paper-white .book-active-sent {
+  background-color: rgba(254, 243, 199, 0.62);
+  border-bottom: 2.5px solid #f59e0b;
+  padding-bottom: 1px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.book-paper-cream .book-active-sent {
+  background-color: rgba(253, 230, 138, 0.42);
+  border-bottom: 2.5px solid #d97706;
+  padding-bottom: 1px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.book-paper-dark .book-active-sent {
+  background-color: rgba(251, 191, 36, 0.16);
+  border-bottom: 2.5px solid #fbbf24;
+  padding-bottom: 1px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.book-paper-white .book-selected { background-color: #1d4ed8; color: #ffffff; }
+.book-paper-cream .book-selected { background-color: #1e40af; color: #ffffff; }
+.book-paper-dark .book-selected { background-color: #2563eb; color: #ffffff; }
+.book-paper-white .book-toolbar,
+.book-paper-cream .book-toolbar,
+.book-paper-dark .book-toolbar {
+  color: inherit;
+}
+.book-paper-white .book-toolbar { background-color: rgba(255, 255, 255, 0.96); border-color: #ece9e3; }
+.book-paper-cream .book-toolbar { background-color: rgba(248, 242, 228, 0.96); border-color: #e3d6bc; }
+.book-paper-dark .book-toolbar { background-color: rgba(20, 24, 33, 0.96); border-color: #242e40; }
+.book-paper-white .book-pill-active { background-color: #1c1917; color: #ffffff; }
+.book-paper-cream .book-pill-active { background-color: #3a2d1f; color: #fbf6ec; }
+.book-paper-dark .book-pill-active { background-color: #e8e2d6; color: #141821; }
+html.dark .book-paper-white {
+  background-color: #ffffff;
+  color: #1c1917;
+  border-color: #d6d3d1;
+}
+html.dark .book-paper-cream {
+  background-color: #f8f2e4;
+  color: #2b2116;
+  border-color: #d8c8aa;
+}
+html.dark .book-paper-white .book-spoken {
+  background-color: #fde68a;
+  color: #1c1917;
+  border-bottom: 3px solid #d97706;
+}
+html.dark .book-paper-cream .book-spoken {
+  background-color: #fcd34d;
+  color: #2b2116;
+  border-bottom: 3px solid #b45309;
+}
+html.dark .book-paper-white .book-active-sent {
+  background-color: rgba(254, 243, 199, 0.62);
+  border-bottom: 2.5px solid #f59e0b;
+}
+html.dark .book-paper-cream .book-active-sent {
+  background-color: rgba(253, 230, 138, 0.42);
+  border-bottom: 2.5px solid #d97706;
+}
+html.dark .book-paper-white .book-toolbar { background-color: rgba(255, 255, 255, 0.96); border-color: #ece9e3; }
+html.dark .book-paper-cream .book-toolbar { background-color: rgba(248, 242, 228, 0.96); border-color: #e3d6bc; }
+html.dark .book-paper-white .book-pill-active { background-color: #1c1917; color: #ffffff; }
+html.dark .book-paper-cream .book-pill-active { background-color: #3a2d1f; color: #fbf6ec; }
+html.dark .book-paper-white .book-meaning { color: #3f4b44; border-left-color: #cbd5e1; }
+html.dark .book-paper-cream .book-meaning { color: #4f4335; border-left-color: #cbbba0; }
+html.dark .book-paper-white .book-pron { color: #1d4ed8; }
+html.dark .book-paper-cream .book-pron { color: #1e40af; }
+html.dark .book-paper-white .book-muted { color: #6e6760; }
+html.dark .book-paper-cream .book-muted { color: #7b664f; }
+html.dark .book-paper-white .book-divider { border-color: #ece9e3; }
+html.dark .book-paper-cream .book-divider { border-color: #e3d6bc; }
+
+/* Authentic printed-book paper grain (100% offline CSS, zero image requests) */
+.book-paper-white {
+  background-image:
+    radial-gradient(rgba(28, 25, 23, 0.018) 0.5px, transparent 0.5px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(250, 249, 246, 0.98));
+  background-size: 5px 5px, 100% 100%;
+}
+.book-paper-cream {
+  background-image:
+    radial-gradient(rgba(92, 68, 40, 0.032) 0.5px, transparent 0.5px),
+    linear-gradient(180deg, rgba(249, 243, 229, 0.98), rgba(243, 235, 217, 0.98));
+  background-size: 4px 4px, 100% 100%;
+}
+.book-paper-dark {
+  background-image:
+    radial-gradient(rgba(226, 232, 240, 0.018) 0.5px, transparent 0.5px),
+    linear-gradient(180deg, rgba(20, 24, 33, 0.98), rgba(16, 20, 28, 0.99));
+  background-size: 5px 5px, 100% 100%;
+}
+
+/* Hardcover book outer elevation + stacked page edges */
+.book-spread-shadow-light {
+  box-shadow:
+    0 2px 0 rgba(214, 206, 190, 0.85),
+    0 4px 0 rgba(248, 244, 235, 0.95),
+    0 6px 0 rgba(202, 192, 174, 0.78),
+    0 22px 50px -12px rgba(32, 24, 15, 0.24),
+    0 6px 18px -6px rgba(32, 24, 15, 0.12);
+}
+.book-spread-shadow-dark {
+  box-shadow:
+    0 2px 0 rgba(10, 14, 22, 0.9),
+    0 4px 0 rgba(32, 41, 58, 0.85),
+    0 6px 0 rgba(8, 11, 18, 0.9),
+    0 24px 54px -12px rgba(0, 0, 0, 0.58);
+}
+
+/* Subtle open-book center spine gutter shadows (left leaf curves into right, right leaf curves out) */
+.book-leaf-left::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 34px;
+  pointer-events: none;
+  background: linear-gradient(
+    to left,
+    rgba(28, 20, 12, 0.11) 0%,
+    rgba(28, 20, 12, 0.04) 38%,
+    transparent 100%
+  );
+}
+.book-leaf-right::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 34px;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    rgba(28, 20, 12, 0.1) 0%,
+    rgba(28, 20, 12, 0.035) 38%,
+    transparent 100%
+  );
+}
+.book-paper-dark .book-leaf-left::after {
+  background: linear-gradient(
+    to left,
+    rgba(0, 0, 0, 0.48) 0%,
+    rgba(0, 0, 0, 0.18) 42%,
+    transparent 100%
+  );
+}
+.book-paper-dark .book-leaf-right::before {
+  background: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 0.46) 0%,
+    rgba(0, 0, 0, 0.16) 42%,
+    transparent 100%
+  );
+}
+
+/* Smooth page-turn leaf animations */
+@keyframes bookTurnNext {
+  0% {
+    opacity: 0.72;
+    transform: perspective(1200px) translateX(22px) rotateY(-4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1200px) translateX(0) rotateY(0deg);
+  }
+}
+@keyframes bookTurnPrev {
+  0% {
+    opacity: 0.72;
+    transform: perspective(1200px) translateX(-22px) rotateY(4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1200px) translateX(0) rotateY(0deg);
+  }
+}
+.book-turn-next {
+  animation: bookTurnNext 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: left center;
+}
+.book-turn-prev {
+  animation: bookTurnPrev 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: right center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .book-turn-next,
+  .book-turn-prev {
+    animation: none;
+  }
+}
+
+/* Subtle custom scrollbar only if user opens Meaning/Pronunciation on a dense page */
+.book-leaf-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 108, 92, 0.25) transparent;
+}
+.book-leaf-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+.book-leaf-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(120, 108, 92, 0.25);
+  border-radius: 9999px;
 }
 
 /* ==========================================================================

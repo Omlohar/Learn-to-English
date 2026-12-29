@@ -509,9 +509,47 @@ export function splitBookTextIntoChapters(
     }
   }
 
-  // Mode 3: safe single chapter fallback (keeps multi-page chapter together with page range!)
-  const pageLabel = extractPageLabelFromText(normalized);
+  // Mode 3: safe single chapter fallback (auto-chunks huge unbroken OCR walls > 18k chars)
+  const MAX_WALL_CHAPTER = 18_000;
   const fallback = singleFallbackTitle.trim() || deriveShortTitleFromText(normalized, 1);
+  if (normalized.length > MAX_WALL_CHAPTER) {
+    const parts: SplitChapterDraft[] = [];
+    let cursor = 0;
+    while (cursor < normalized.length) {
+      if (normalized.length - cursor <= MAX_WALL_CHAPTER) {
+        const tail = normalized.slice(cursor).trim();
+        if (tail) {
+          parts.push({
+            title: `${fallback} (Part ${parts.length + 1})`.slice(0, 90),
+            rawText: tail,
+          });
+        }
+        break;
+      }
+      const win = normalized.slice(cursor, cursor + MAX_WALL_CHAPTER);
+      const minBreak = Math.floor(MAX_WALL_CHAPTER * 0.5);
+      const bestBreak = Math.max(
+        win.lastIndexOf('\n\n'),
+        win.lastIndexOf('. '),
+        win.lastIndexOf('। '),
+        win.lastIndexOf('\n'),
+        win.lastIndexOf(' ')
+      );
+      const cutAt = bestBreak >= minBreak ? cursor + bestBreak + 1 : cursor + MAX_WALL_CHAPTER;
+      const chunk = normalized.slice(cursor, cutAt).trim();
+      if (chunk) {
+        parts.push({
+          title: `${fallback} (Part ${parts.length + 1})`.slice(0, 90),
+          rawText: chunk,
+        });
+      }
+      cursor = cutAt;
+      while (cursor < normalized.length && /\s/.test(normalized[cursor])) cursor += 1;
+    }
+    if (parts.length > 0) return parts;
+  }
+
+  const pageLabel = extractPageLabelFromText(normalized);
   return [
     {
       title: fallback,

@@ -839,6 +839,55 @@ export function useOfflineSpeech(
     [clearTimersAndCancel, isSupported, speakEnglishUnified, speakEnglishViaSynth]
   );
 
+  /** Spells an English word out letter-by-letter, then speaks the full word clearly */
+  const spellWordAloud = useCallback(
+    (word: string) => {
+      if (!isSupported || !word.trim()) return;
+      unlockOnlineAudio();
+      cancelledRef.current = false;
+      clearTimersAndCancel();
+      const sessionId = playbackSessionRef.current;
+      const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
+      const letters = Array.from(word.replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 22));
+      if (letters.length === 0) return;
+
+      setIsSpeakingAll(false);
+      setIsPaused(false);
+      setActivePhase('en');
+      const done = () => {
+        if (isCurrent()) setActivePhase(null);
+      };
+
+      const speakLetter = (idx: number) => {
+        if (!isCurrent()) return;
+        if (idx >= letters.length) {
+          gapTimerRef.current = window.setTimeout(() => {
+            if (!isCurrent()) return;
+            speakEnglishUnified(word.toLowerCase(), done, done, 0.78);
+          }, 260);
+          return;
+        }
+        speakEnglishViaSynth(
+          letters[idx],
+          () => {
+            if (isCurrent()) {
+              gapTimerRef.current = window.setTimeout(() => speakLetter(idx + 1), 170);
+            }
+          },
+          () => {
+            if (isCurrent()) {
+              gapTimerRef.current = window.setTimeout(() => speakLetter(idx + 1), 170);
+            }
+          },
+          0.72
+        );
+      };
+
+      speakLetter(0);
+    },
+    [clearTimersAndCancel, isSupported, speakEnglishUnified, speakEnglishViaSynth]
+  );
+
   /** Explains the word's meaning aloud in the selected target language */
   const speakWordInHindi = useCallback(
     (word: string, hindiMeaning: string, foundInDict = true) => {
@@ -1339,6 +1388,7 @@ export function useOfflineSpeech(
     speakWord,
     speakWordSlowRepeat,
     speakWordBreakdown,
+    spellWordAloud,
     speakWordInHindi,
     speakHindiBlock,
     speakEnglishTest,

@@ -47,6 +47,16 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
 
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: wss: data: blob:; worker-src 'self' blob:;"
+    );
+    next();
+  });
+
   // Same-origin TTS audio relay so Web Audio Voice Booster works without CORS blocking
   app.get('/api/tts', async (req, res) => {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
@@ -122,6 +132,19 @@ async function startServer() {
     'en', 'hi', 'sa', 'gu', 'mr', 'bn', 'ta', 'te', 'kn', 'ml', 'pa', 'ur', 'ne',
     'es', 'fr', 'de', 'pt', 'it', 'ru', 'ar', 'ja', 'zh',
   ]);
+  const ARCHIVE_LANG_FILTERS: Record<string, string> = {
+    en: '(eng OR english)',
+    hi: '(hin OR hindi)',
+    sa: '(san OR sanskrit)',
+    mr: '(mar OR marathi)',
+    ne: '(nep OR nepali)',
+    es: '(spa OR spanish)',
+    fr: '(fre OR french)',
+    de: '(ger OR german)',
+    ru: '(rus OR russian)',
+    ar: '(ara OR arabic)',
+    ja: '(jpn OR japanese)',
+  };
   const LIB_TIMEOUT_MS = 10_000;
   const MAX_LIB_BYTES = 2 * 1024 * 1024;
   const MAX_LIB_RETURN_CHARS = 450_000;
@@ -509,6 +532,77 @@ async function startServer() {
       return;
     }
 
+    if (source === 'archive') {
+      const cleanQ = q.replace(/["'():\\{}[\]^~*?!]/g, ' ').replace(/\s+/g, ' ').trim();
+      const langClause = ARCHIVE_LANG_FILTERS[lang] || '';
+      const clauses = [
+        'mediatype:texts',
+        'format:DjVuTXT',
+        '-collection:inlibrary',
+        '-collection:printdisabled',
+        '-collection:stream_only',
+      ];
+      if (langClause) clauses.push(`language:${langClause}`);
+      if (cleanQ) clauses.push(`(${cleanQ})`);
+
+      const apiUrl = new URL('https://archive.org/advancedsearch.php');
+      apiUrl.searchParams.set('q', clauses.join(' AND '));
+      apiUrl.searchParams.append('fl[]', 'identifier');
+      apiUrl.searchParams.append('fl[]', 'title');
+      apiUrl.searchParams.append('fl[]', 'creator');
+      apiUrl.searchParams.append('fl[]', 'year');
+      apiUrl.searchParams.append('sort[]', 'downloads desc');
+      apiUrl.searchParams.set('rows', '18');
+      apiUrl.searchParams.set('output', 'json');
+
+      const fetched = await safeFetchUpstream(apiUrl.href, ['archive.org']);
+      if (!fetched.ok) {
+        res.status(502).json({ error: 'Internet Archive unavailable right now' });
+        return;
+      }
+      try {
+        const data = JSON.parse(fetched.text) as {
+          response?: {
+            docs?: Array<{
+              identifier?: string;
+              title?: string | string[];
+              creator?: string | string[];
+              year?: string | number;
+            }>;
+          };
+        };
+        const items = (data.response?.docs || [])
+          .filter(
+            (d) =>
+              typeof d.identifier === 'string' &&
+              /^[A-Za-z0-9._-]{2,120}$/.test(d.identifier)
+          )
+          .slice(0, 16)
+          .map((d) => {
+            const rawTitle = Array.isArray(d.title) ? d.title[0] : d.title;
+            const rawCreator = Array.isArray(d.creator)
+              ? d.creator.slice(0, 2).join(', ')
+              : d.creator;
+            return {
+              id: d.identifier!,
+              source: 'archive',
+              title: String(rawTitle || d.identifier || 'Untitled').slice(0, 140),
+              author: String(rawCreator || 'Internet Archive').slice(0, 100),
+              lang: lang || 'en',
+              meta: d.year ? `${d.year} · Archive` : 'Internet Archive',
+            };
+          });
+        if (items.length > 0) {
+          setLibCache(cacheKey, { items }, 5 * 60_000);
+        }
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.status(200).json({ items });
+      } catch {
+        res.status(502).json({ error: 'Invalid response from Internet Archive' });
+      }
+      return;
+    }
+
     if (source === 'poetry') {
       const searchQuery = q || 'nature';
       const safePath = encodeURIComponent(searchQuery);
@@ -697,7 +791,7 @@ async function startServer() {
       return;
     }
 
-    if (source === 'openlibrary') {
+    if (source === 'openlibrary' || source === 'archive') {
       if (!/^[A-Za-z0-9._-]{2,120}$/.test(id)) {
         res.status(400).json({ error: 'Invalid archive identifier' });
         return;

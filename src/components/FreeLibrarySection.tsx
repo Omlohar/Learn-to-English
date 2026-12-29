@@ -43,6 +43,7 @@ const SOURCES: Array<{
   online: boolean;
 }> = [
   { id: 'gutenberg', labelEn: 'Gutenberg', labelGu: 'Gutenberg', labelHi: 'Gutenberg', online: true },
+  { id: 'archive', labelEn: 'Archive', labelGu: 'Archive', labelHi: 'Archive', online: true },
   { id: 'wikisource', labelEn: 'Wikisource', labelGu: 'Wikisource', labelHi: 'Wikisource', online: true },
   { id: 'wikipedia', labelEn: 'Wikipedia', labelGu: 'Wikipedia', labelHi: 'Wikipedia', online: true },
   { id: 'openlibrary', labelEn: 'OpenLib', labelGu: 'OpenLib', labelHi: 'OpenLib', online: true },
@@ -94,12 +95,27 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
     }));
   }, [lang, query]);
 
+  const searchAbortRef = React.useRef<AbortController | null>(null);
+  const searchSeqRef = React.useRef(0);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, []);
+
   const runOnlineSearch = useCallback(
     async (targetSource: Exclude<FreeLibrarySource, 'offline'>, targetLang: string, qText: string) => {
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      const reqSeq = ++searchSeqRef.current;
+
       setErrorMsg('');
       setNotice(null);
       if (!preferOnline && typeof navigator !== 'undefined' && !navigator.onLine) {
         setItems([]);
+        setIsLoading(false);
         setErrorMsg(
           uiMsg(
             'You are offline. Switch to Offline tab or reconnect to search online libraries.',
@@ -113,7 +129,8 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
       setHasSearchedOnline(true);
       try {
         const effectiveLang = targetSource === 'poetry' ? 'en' : targetLang === 'all' ? 'en' : targetLang;
-        const results = await searchFreeLibrary(targetSource, qText, effectiveLang);
+        const results = await searchFreeLibrary(targetSource, qText, effectiveLang, controller.signal);
+        if (controller.signal.aborted || searchSeqRef.current !== reqSeq) return;
         setItems(results);
         if (results.length === 0) {
           setErrorMsg(
@@ -124,7 +141,9 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
             )
           );
         }
-      } catch {
+      } catch (err) {
+        if (controller.signal.aborted || searchSeqRef.current !== reqSeq) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setItems([]);
         setErrorMsg(
           uiMsg(
@@ -134,7 +153,9 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
           )
         );
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted && searchSeqRef.current === reqSeq) {
+          setIsLoading(false);
+        }
       }
     },
     [preferOnline, uiMsg]
@@ -145,11 +166,17 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
     setErrorMsg('');
     setNotice(null);
     if (source === 'offline') {
+      searchAbortRef.current?.abort();
+      searchSeqRef.current += 1;
+      setIsLoading(false);
       setItems([]);
       setHasSearchedOnline(false);
       return;
     }
     if (!preferOnline) {
+      searchAbortRef.current?.abort();
+      searchSeqRef.current += 1;
+      setIsLoading(false);
       setItems([]);
       setHasSearchedOnline(false);
       setErrorMsg(
@@ -320,6 +347,12 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
             'Project Gutenberg — 100% મફત ક્લાસિક પુસ્તકો અને વાર્તાઓ.',
             'Project Gutenberg — 100% मुफ़्त पब्लिक-डोमेन किताबें व कहानियाँ।'
           )
+        : source === 'archive'
+          ? uiMsg(
+              'Internet Archive — Millions of free open-access Hindi, Sanskrit, Marathi & world books.',
+              'Internet Archive — લાખો મફત હિન્દી, સંસ્કૃત, મરાઠી અને વિશ્વ પુસ્તકો.',
+              'Internet Archive — लाखों मुफ़्त हिंदी, संस्कृत, मराठी व विश्व किताबें (केवल खुली किताबें)।'
+            )
         : source === 'wikisource'
           ? uiMsg(
               'Wikisource — Free Sanskrit, Hindi, Gujarati & world classic literature.',

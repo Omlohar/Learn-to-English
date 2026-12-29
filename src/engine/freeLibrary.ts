@@ -3,6 +3,7 @@ import { SourceLangCode } from './languages';
 export type FreeLibrarySource =
   | 'offline'
   | 'gutenberg'
+  | 'archive'
   | 'wikisource'
   | 'wikipedia'
   | 'openlibrary'
@@ -38,6 +39,21 @@ export const FREE_LIBRARY_LANGUAGES: FreeLibraryLanguageOption[] = [
   { code: 'ar', labelEn: 'Arabic', labelGu: 'અરબી', labelHi: 'अरबी', sourceLang: 'ar' },
   { code: 'ja', labelEn: 'Japanese', labelGu: 'જાપાની', labelHi: 'जापानी', sourceLang: 'ja' },
 ];
+
+const ARCHIVE_LANG_FILTERS: Record<string, string> = {
+  en: '(eng OR english)',
+  hi: '(hin OR hindi)',
+  gu: '(guj OR gujarati)',
+  sa: '(san OR sanskrit)',
+  mr: '(mar OR marathi)',
+  ne: '(nep OR nepali)',
+  es: '(spa OR spanish)',
+  fr: '(fre OR french)',
+  de: '(ger OR german)',
+  ru: '(rus OR russian)',
+  ar: '(ara OR arabic)',
+  ja: '(jpn OR japanese)',
+};
 
 const ALLOWED_LANG_CODES = new Set(FREE_LIBRARY_LANGUAGES.map((l) => l.code));
 const MAX_DIRECT_RETURN_CHARS = 450_000;
@@ -91,19 +107,33 @@ function parseGutenbergOpdsEntries(xml: string, fallbackLang: string): FreeLibra
   return items;
 }
 
-async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<Response> {
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { signal: controller.signal });
   } finally {
     clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
   }
 }
 
-async function tryApiJson<T>(url: string, timeoutMs: number): Promise<T | null> {
+async function tryApiJson<T>(
+  url: string,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<T | null> {
   try {
-    const resp = await fetchWithTimeout(url, timeoutMs);
+    const resp = await fetchWithTimeout(url, timeoutMs, externalSignal);
     if (!resp.ok) return null;
     const ct = (resp.headers.get('content-type') || '').toLowerCase();
     if (!ct.includes('application/json')) return null;
@@ -200,6 +230,58 @@ async function searchDirectCors(
       }));
   }
 
+  if (source === 'archive') {
+    const cleanQ = q.replace(/["'():\\{}[\]^~*?!]/g, ' ').replace(/\s+/g, ' ').trim();
+    const langClause = ARCHIVE_LANG_FILTERS[safeLang] || '';
+    const clauses = [
+      'mediatype:texts',
+      'format:DjVuTXT',
+      '-collection:inlibrary',
+      '-collection:printdisabled',
+      '-collection:stream_only',
+    ];
+    if (langClause) clauses.push(`language:${langClause}`);
+    if (cleanQ) clauses.push(`(${cleanQ})`);
+
+    const apiUrl = new URL('https://archive.org/advancedsearch.php');
+    apiUrl.searchParams.set('q', clauses.join(' AND '));
+    apiUrl.searchParams.append('fl[]', 'identifier');
+    apiUrl.searchParams.append('fl[]', 'title');
+    apiUrl.searchParams.append('fl[]', 'creator');
+    apiUrl.searchParams.append('fl[]', 'year');
+    apiUrl.searchParams.append('sort[]', 'downloads desc');
+    apiUrl.searchParams.set('rows', '18');
+    apiUrl.searchParams.set('output', 'json');
+
+    const resp = await fetchWithTimeout(apiUrl.href, 11000);
+    if (!resp.ok) throw new Error(`Archive HTTP ${resp.status}`);
+    const data = (await resp.json()) as {
+      response?: {
+        docs?: Array<{
+          identifier?: string;
+          title?: string | string[];
+          creator?: string | string[];
+          year?: string | number;
+        }>;
+      };
+    };
+    return (data.response?.docs || [])
+      .filter((d) => typeof d.identifier === 'string' && /^[A-Za-z0-9._-]{2,120}$/.test(d.identifier))
+      .slice(0, 16)
+      .map((d) => {
+        const rawTitle = Array.isArray(d.title) ? d.title[0] : d.title;
+        const rawCreator = Array.isArray(d.creator) ? d.creator.slice(0, 2).join(', ') : d.creator;
+        return {
+          id: d.identifier!,
+          source: 'archive',
+          title: String(rawTitle || d.identifier || 'Untitled').slice(0, 140),
+          author: String(rawCreator || 'Internet Archive').slice(0, 100),
+          lang: safeLang,
+          meta: d.year ? `${d.year} · Archive` : 'Internet Archive',
+        };
+      });
+  }
+
   // poetry
   const safePath = encodeURIComponent(q || 'nature');
   const resp = await fetchWithTimeout(`https://poetrydb.org/title/${safePath}`, 9000);
@@ -286,7 +368,7 @@ async function fetchTextDirectCors(
     throw new Error('Wiki text unavailable');
   }
 
-  if (item.source === 'openlibrary') {
+  if (item.source === 'openlibrary' || item.source === 'archive') {
     if (!/^[A-Za-z0-9._-]{2,120}$/.test(item.id)) {
       throw new Error('Invalid archive id');
     }
@@ -300,6 +382,34 @@ async function fetchTextDirectCors(
           title: item.title,
           truncated: raw.length > MAX_DIRECT_RETURN_CHARS,
         };
+      }
+    }
+    const metaResp = await fetchWithTimeout(`https://archive.org/metadata/${encodeURIComponent(item.id)}`, 10000);
+    if (metaResp.ok) {
+      const parsed = (await metaResp.json()) as { files?: Array<{ name?: string }> };
+      const txtFile = (parsed.files || []).find(
+        (f) =>
+          typeof f.name === 'string' &&
+          /\.txt$/i.test(f.name) &&
+          /^[A-Za-z0-9._/\- ]{1,160}$/.test(f.name) &&
+          !f.name.includes('..')
+      );
+      if (txtFile?.name) {
+        const safeParts = txtFile.name.split('/').map(encodeURIComponent).join('/');
+        const txtResp = await fetchWithTimeout(
+          `https://archive.org/download/${encodeURIComponent(item.id)}/${safeParts}`,
+          14000
+        );
+        if (txtResp.ok) {
+          const raw = await txtResp.text();
+          if (raw.trim().length > 40) {
+            return {
+              text: cleanPlainText(raw),
+              title: item.title,
+              truncated: raw.length > MAX_DIRECT_RETURN_CHARS,
+            };
+          }
+        }
       }
     }
     throw new Error('Archive text unavailable');
@@ -363,14 +473,20 @@ async function fetchTextDirectCors(
 export async function searchFreeLibrary(
   source: Exclude<FreeLibrarySource, 'offline'>,
   query: string,
-  lang: string
+  lang: string,
+  signal?: AbortSignal
 ): Promise<FreeLibraryItem[]> {
   const params = new URLSearchParams({
     source,
     lang,
     q: query.trim(),
   });
-  const apiData = await tryApiJson<{ items?: FreeLibraryItem[] }>(`/api/library/search?${params.toString()}`, 8000);
+  const apiData = await tryApiJson<{ items?: FreeLibraryItem[] }>(
+    `/api/library/search?${params.toString()}`,
+    8000,
+    signal
+  );
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   if (apiData && Array.isArray(apiData.items)) {
     return apiData.items;
   }
