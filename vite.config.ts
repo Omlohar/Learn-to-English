@@ -56,11 +56,31 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           cleanupOutdatedCaches: true,
-          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2,gz}'],
-          globIgnores: ['**/PadhoGuide.html'],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: [
+            '**/PadhoGuide.html',
+            '**/ocr/**',
+            '**/assets/aistudio/**',
+            '**/pwa-*.png',
+            '**/apple-touch-icon.png',
+          ],
           navigateFallbackDenylist: [/PadhoGuide\.html/i, /^\/api\//],
           runtimeCaching: [
+            {
+              urlPattern: /\/ocr\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'padhoguide-local-ocr-v1',
+                expiration: {
+                  maxEntries: 24,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
