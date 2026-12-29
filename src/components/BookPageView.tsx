@@ -50,6 +50,7 @@ import {
 } from '../engine/spelling';
 import { TranslatedParagraph, WordToken } from '../engine/translator';
 import { useUiLang } from '../engine/uiLang';
+import { ONLINE_HINDI_VOICE_ID } from '../engine/onlineTts';
 import { SpeechMode, SentenceRange } from '../hooks/useOfflineSpeech';
 
 interface BookPageViewProps {
@@ -75,6 +76,11 @@ interface BookPageViewProps {
   speechSupported: boolean;
   speechMode?: SpeechMode;
   onChangeSpeechMode?: (mode: SpeechMode) => void;
+  speechRate?: number;
+  onChangeSpeechRate?: (rate: number) => void;
+  targetVoices?: SpeechSynthesisVoice[];
+  selectedTargetVoice?: string;
+  onChangeTargetVoice?: (voiceName: string) => void;
   activeSentenceRange: SentenceRange | null;
   activeWordCharIndex: number | null;
   hasPrevChapter?: boolean;
@@ -159,6 +165,20 @@ function groupWordsIntoLines(rawText: string, words: PositionedWord[]): Position
   return grouped.length > 0 ? grouped : [words];
 }
 
+const FONT_METRICS: Record<
+  BookFontSize,
+  { px: number; lineMult: number; cls: string; label: string }
+> = {
+  xxs: { px: 11, lineMult: 1.66, cls: 'text-[11px] leading-[1.66]', label: '11' },
+  xs: { px: 12.5, lineMult: 1.72, cls: 'text-[12.5px] leading-[1.72]', label: '12.5' },
+  s: { px: 14, lineMult: 1.76, cls: 'text-[14px] leading-[1.76]', label: '14' },
+  sm: { px: 15.5, lineMult: 1.82, cls: 'text-[15.5px] leading-[1.82]', label: '15.5' },
+  md: { px: 17.5, lineMult: 1.88, cls: 'text-[17.5px] leading-[1.88]', label: '17.5' },
+  lg: { px: 19.5, lineMult: 1.94, cls: 'text-[19.5px] leading-[1.94]', label: '19.5' },
+  xl: { px: 22, lineMult: 2.0, cls: 'text-[22px] leading-[2.0]', label: '22' },
+};
+const FONT_ORDER: BookFontSize[] = ['xxs', 'xs', 's', 'sm', 'md', 'lg', 'xl'];
+
 function estimateCharsPerLeaf(
   widthPx: number,
   heightPx: number,
@@ -173,9 +193,9 @@ function estimateCharsPerLeaf(
   const textWidth = Math.max(190, leafWidth - hPad);
   const textHeight = Math.max(240, heightPx - vReserved);
 
-  const fontPx =
-    fontSize === 'sm' ? 15.5 : fontSize === 'md' ? 17.5 : fontSize === 'lg' ? 19.5 : 22;
-  const lineMult = learnMode ? 2.85 : fontSize === 'sm' ? 1.82 : fontSize === 'md' ? 1.88 : fontSize === 'lg' ? 1.94 : 2.0;
+  const metric = FONT_METRICS[fontSize] || FONT_METRICS.md;
+  const fontPx = metric.px;
+  const lineMult = learnMode ? 2.85 : metric.lineMult;
   const lineHeightPx = fontPx * lineMult;
   const avgCharPx = fontPx * (learnMode ? 0.64 : isDevanagariSource ? 0.56 : 0.5);
 
@@ -183,7 +203,7 @@ function estimateCharsPerLeaf(
   const linesPerLeaf = Math.max(6, Math.floor(textHeight / lineHeightPx));
 
   // Conservative 0.84 fill factor prevents clipping while keeping pages evenly filled to bottom margin
-  return Math.max(200, Math.min(2600, Math.floor(charsPerLine * linesPerLeaf * 0.84)));
+  return Math.max(200, Math.min(4200, Math.floor(charsPerLine * linesPerLeaf * 0.84)));
 }
 
 export const BookPageView: React.FC<BookPageViewProps> = ({
@@ -209,6 +229,11 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
   speechSupported,
   speechMode = 'both',
   onChangeSpeechMode,
+  speechRate = 1.0,
+  onChangeSpeechRate,
+  targetVoices = [],
+  selectedTargetVoice = '',
+  onChangeTargetVoice,
   activeSentenceRange,
   activeWordCharIndex,
   hasPrevChapter,
@@ -404,14 +429,14 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
     });
   };
 
-  const FONT_ORDER: BookFontSize[] = ['sm', 'md', 'lg', 'xl'];
-  const stepFont = (dir: -1 | 1) => {
-    const idx = FONT_ORDER.indexOf(fontSize);
-    const nextIdx = Math.min(FONT_ORDER.length - 1, Math.max(0, idx + dir));
+  const fontOrderIdx = Math.max(0, FONT_ORDER.indexOf(fontSize));
+  const setFontByIndex = (idx: number) => {
+    const nextIdx = Math.min(FONT_ORDER.length - 1, Math.max(0, idx));
     const next = FONT_ORDER[nextIdx];
     setFontSize(next);
     saveBookFontSize(next);
   };
+  const stepFont = (dir: -1 | 1) => setFontByIndex(fontOrderIdx + dir);
 
   const canTurnPrev = safePageIdx > 0 || Boolean(hasPrevChapter && onPrevChapter);
   const canTurnNext =
@@ -546,14 +571,7 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
         ? 'book-paper-dark'
         : 'book-paper-cream';
 
-  const bodySizeClass =
-    fontSize === 'sm'
-      ? 'text-[15.5px] leading-[1.82]'
-      : fontSize === 'md'
-        ? 'text-[17.5px] leading-[1.88]'
-        : fontSize === 'lg'
-          ? 'text-[19.5px] leading-[1.94]'
-          : 'text-[22px] leading-[2.0]';
+  const bodySizeClass = (FONT_METRICS[fontSize] || FONT_METRICS.md).cls;
 
   // Exact visible playback start & sentence count (fixes split paragraphs starting from page 1!)
   const firstVisibleSeg = leftLeaf.segments[0] || (rightLeaf?.segments[0] ?? null);
@@ -1287,40 +1305,71 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
             </div>
 
             <div
-              className={`flex items-center justify-between border-t pt-2.5 ${
+              className={`space-y-2 border-t pt-2.5 ${
                 isDarkPaper ? 'border-[#2e3b50]' : 'border-slate-100'
               }`}
             >
-              <span className={`text-[11px] font-bold ${isDarkPaper ? 'text-[#b7c0d0]' : 'text-slate-600'}`}>
-                {uiMsg('Text Size', 'અક્ષર માપ', 'अक्षर आकार')}
-              </span>
-              <div
-                className={`inline-flex items-center rounded-lg border h-8 overflow-hidden ${
-                  isDarkPaper ? 'border-[#3a4860] bg-[#141b28]' : 'border-slate-200 bg-slate-50'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => stepFont(-1)}
-                  disabled={fontSize === 'sm'}
-                  className={`px-3 h-full text-xs font-bold disabled:opacity-35 ${
-                    isDarkPaper ? 'text-[#e8e2d6] hover:bg-[#263147]' : 'text-slate-800 hover:bg-slate-200/70'
+              <div className="flex items-center justify-between">
+                <span className={`text-[11px] font-bold ${isDarkPaper ? 'text-[#b7c0d0]' : 'text-slate-600'}`}>
+                  {uiMsg('Text Size', 'અક્ષર માપ', 'अक्षर आकार')}
+                </span>
+                <div
+                  className={`inline-flex items-center rounded-lg border h-8 overflow-hidden ${
+                    isDarkPaper ? 'border-[#3a4860] bg-[#141b28]' : 'border-slate-200 bg-slate-50'
                   }`}
                 >
-                  A-
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stepFont(1)}
-                  disabled={fontSize === 'xl'}
-                  className={`px-3 h-full text-xs font-bold disabled:opacity-35 border-l ${
-                    isDarkPaper
-                      ? 'text-[#e8e2d6] hover:bg-[#263147] border-[#3a4860]'
-                      : 'text-slate-800 hover:bg-slate-200/70 border-slate-200'
-                  }`}
-                >
-                  A+
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => stepFont(-1)}
+                    disabled={fontOrderIdx === 0}
+                    aria-label={uiMsg('Smaller text', 'નાના અક્ષર', 'छोटे अक्षर')}
+                    className={`px-2.5 h-full text-xs font-bold disabled:opacity-35 ${
+                      isDarkPaper ? 'text-[#e8e2d6] hover:bg-[#263147]' : 'text-slate-800 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    A-
+                  </button>
+                  <span
+                    className={`px-2 h-full inline-flex items-center text-[10.5px] font-semibold tabular-nums border-l ${
+                      isDarkPaper
+                        ? 'text-[#b7c0d0] border-[#3a4860]'
+                        : 'text-slate-600 border-slate-200'
+                    }`}
+                  >
+                    {(FONT_METRICS[fontSize] || FONT_METRICS.md).label}px
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => stepFont(1)}
+                    disabled={fontOrderIdx === FONT_ORDER.length - 1}
+                    aria-label={uiMsg('Larger text', 'મોટા અક્ષર', 'बड़े अक्षर')}
+                    className={`px-2.5 h-full text-xs font-bold disabled:opacity-35 border-l ${
+                      isDarkPaper
+                        ? 'text-[#e8e2d6] hover:bg-[#263147] border-[#3a4860]'
+                        : 'text-slate-800 hover:bg-slate-200/70 border-slate-200'
+                    }`}
+                  >
+                    A+
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 px-0.5">
+                <span className={`text-[10px] font-serif font-bold ${isDarkPaper ? 'text-[#96a0b2]' : 'text-slate-500'}`}>
+                  A
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={FONT_ORDER.length - 1}
+                  step={1}
+                  value={fontOrderIdx}
+                  onChange={(e) => setFontByIndex(Number(e.target.value))}
+                  aria-label={uiMsg('Text size slider', 'અક્ષર માપ સ્લાઇડર', 'अक्षर आकार स्लाइडर')}
+                  className="flex-1 h-1 accent-blue-700 cursor-pointer"
+                />
+                <span className={`text-[14px] font-serif font-bold ${isDarkPaper ? 'text-[#e8e2d6]' : 'text-slate-800'}`}>
+                  A
+                </span>
               </div>
             </div>
 
@@ -1397,6 +1446,89 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
                       ))}
                     </div>
                   </div>
+                )}
+              </div>
+            )}
+
+            {speechSupported && (onChangeSpeechRate || onChangeTargetVoice) && (
+              <div
+                className={`space-y-2 border-t pt-2.5 ${
+                  isDarkPaper ? 'border-[#2e3b50]' : 'border-slate-100'
+                }`}
+              >
+                {onChangeSpeechRate && (
+                  <div className="space-y-1">
+                    <span className={`block text-[11px] font-bold ${isDarkPaper ? 'text-[#b7c0d0]' : 'text-slate-600'}`}>
+                      {uiMsg('Voice Speed', 'અવાજની ઝડપ', 'आवाज़ की गति')}
+                    </span>
+                    <div
+                      className={`grid grid-cols-4 rounded-lg border p-0.5 gap-0.5 ${
+                        isDarkPaper ? 'border-[#3a4860] bg-[#141b28]' : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      {([
+                        { v: 0.75, label: '0.75x' },
+                        { v: 0.9, label: '0.9x' },
+                        { v: 1.0, label: '1.0x' },
+                        { v: 1.15, label: '1.15x' },
+                      ] as const).map((opt) => {
+                        const isActive = Math.abs(speechRate - opt.v) < 0.06;
+                        return (
+                          <button
+                            key={opt.v}
+                            type="button"
+                            onClick={() => onChangeSpeechRate(opt.v)}
+                            className={`h-7 rounded-md text-[10.5px] font-semibold tabular-nums transition-colors ${
+                              isActive
+                                ? isDarkPaper
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-blue-700 text-white'
+                                : isDarkPaper
+                                  ? 'text-[#b7c0d0] hover:bg-[#263147]'
+                                  : 'text-slate-600 hover:bg-slate-200/70'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {onChangeTargetVoice && (preferOnline && langInfo.onlineTtsCode || targetVoices.length > 0) && (
+                  <label className="block space-y-1">
+                    <span className={`block text-[11px] font-bold ${isDarkPaper ? 'text-[#b7c0d0]' : 'text-slate-600'}`}>
+                      {uiMsg(`${targetName} Voice`, `${targetName} અવાજ`, `${targetName} आवाज़`)}
+                    </span>
+                    <select
+                      value={selectedTargetVoice}
+                      onChange={(e) => onChangeTargetVoice(e.target.value)}
+                      aria-label={uiMsg(`${targetName} Voice`, `${targetName} અવાજ`, `${targetName} आवाज़`)}
+                      className={`w-full h-8 rounded-lg border px-2 text-[11px] font-semibold outline-none ${
+                        isDarkPaper
+                          ? 'border-[#3a4860] bg-[#141b28] text-[#e8e2d6] focus:border-blue-400'
+                          : 'border-slate-200 bg-slate-50 text-slate-800 focus:border-blue-500'
+                      }`}
+                    >
+                      {preferOnline && langInfo.onlineTtsCode && (
+                        <option value={ONLINE_HINDI_VOICE_ID}>
+                          {uiMsg('Online Standard (Free)', 'ઓનલાઇન સામાન્ય (ફ્રી)', 'ऑनलाइन मानक (फ़्री)')}
+                        </option>
+                      )}
+                      {targetVoices.map((v) => {
+                        const isNat = /natural|neural|wavenet|swara|madhur|kalpana|hemant|lekha|veena|enhanced|premium/i.test(
+                          v.name
+                        );
+                        return (
+                          <option key={v.name} value={v.name}>
+                            {isNat ? '★ ' : ''}
+                            {v.name.replace(/^Microsoft\s+/i, '').replace(/\s*-\s*Hindi\s*\(India\)/i, '')}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
                 )}
               </div>
             )}

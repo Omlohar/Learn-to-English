@@ -96,7 +96,7 @@ export function useOfflineSpeech(
   const [startMarker, setStartMarker] = useState<SpeechPosition | null>(null);
   const [pausedPosition, setPausedPosition] = useState<SpeechPosition | null>(null);
   const [autoStopLines, setAutoStopLines] = useState<number | null>(null);
-  const [rate, setRate] = useState<number>(0.85);
+  const [rate, setRate] = useState<number>(1.0);
   const [voiceBoost, setVoiceBoostState] = useState<VoiceBoostLevel>(() => {
     try {
       const saved = Number(localStorage.getItem('padhoguide_voice_boost_v1'));
@@ -255,20 +255,33 @@ export function useOfflineSpeech(
         }
       }
 
+      const isNaturalQualityVoice = (v: SpeechSynthesisVoice): boolean => {
+        if (/espeak|compact|festival|pico/i.test(v.name)) return false;
+        return /natural|neural|wavenet|swara|madhur|kalpana|hemant|lekha|veena|enhanced|premium/i.test(
+          v.name
+        );
+      };
+
       const hiList = all
         .filter((v) => isTargetLanguageVoice(v, targetLang))
         .sort((a, b) => {
           const aNet = !a.localService;
           const bNet = !b.localService;
+          const aNat = isNaturalQualityVoice(a);
+          const bNat = isNaturalQualityVoice(b);
           const targetNorm = langInfo.ttsLang.toLowerCase();
           const aScore =
+            (aNat ? 10 : 0) +
             (preferOnlineVoice ? (aNet ? 5 : 1) : a.localService ? 5 : 0) +
             (a.lang.toLowerCase().replace('_', '-') === targetNorm ? 2 : 0) +
-            (/google/i.test(a.name) ? 1 : 0);
+            (/google/i.test(a.name) ? 2 : 0) +
+            (/espeak|compact|festival|pico/i.test(a.name) ? -8 : 0);
           const bScore =
+            (bNat ? 10 : 0) +
             (preferOnlineVoice ? (bNet ? 5 : 1) : b.localService ? 5 : 0) +
             (b.lang.toLowerCase().replace('_', '-') === targetNorm ? 2 : 0) +
-            (/google/i.test(b.name) ? 1 : 0);
+            (/google/i.test(b.name) ? 2 : 0) +
+            (/espeak|compact|festival|pico/i.test(b.name) ? -8 : 0);
           return bScore - aScore;
         });
 
@@ -281,24 +294,32 @@ export function useOfflineSpeech(
         });
       };
 
+      const uniqueHiList = dedupeByName(hiList);
       setVoices(dedupeByName(enList));
-      setHindiVoices(dedupeByName(hiList));
+      setHindiVoices(uniqueHiList);
 
       const currEn = voiceNameRef.current;
       const currHi = hindiVoiceNameRef.current;
+      const bestNaturalHi = uniqueHiList.find((v) => isNaturalQualityVoice(v));
 
       if (preferOnlineVoice) {
         if (!userPickedEnRef.current || !currEn) {
           voiceNameRef.current = ONLINE_EN_IN_VOICE_ID;
           setVoiceNameState(ONLINE_EN_IN_VOICE_ID);
         }
-        if (canUseOnlineTargetTts) {
+        if (bestNaturalHi) {
+          // Prefer a genuine Natural/Neural voice (e.g. Microsoft Swara/Madhur) over monotone translate_tts
+          if (!userPickedHiRef.current || !currHi || currHi === ONLINE_HINDI_VOICE_ID) {
+            hindiVoiceNameRef.current = bestNaturalHi.name;
+            setHindiVoiceNameState(bestNaturalHi.name);
+          }
+        } else if (canUseOnlineTargetTts) {
           if (!userPickedHiRef.current || !currHi) {
             hindiVoiceNameRef.current = ONLINE_HINDI_VOICE_ID;
             setHindiVoiceNameState(ONLINE_HINDI_VOICE_ID);
           }
         } else if (!userPickedHiRef.current || currHi === ONLINE_HINDI_VOICE_ID) {
-          const nextHi = hiList[0]?.name || '';
+          const nextHi = uniqueHiList[0]?.name || '';
           hindiVoiceNameRef.current = nextHi;
           setHindiVoiceNameState(nextHi);
         }
@@ -309,7 +330,7 @@ export function useOfflineSpeech(
           setVoiceNameState(nextEn);
         }
         if (!userPickedHiRef.current || currHi === ONLINE_HINDI_VOICE_ID) {
-          const nextHi = hiList[0]?.name || '';
+          const nextHi = uniqueHiList[0]?.name || '';
           hindiVoiceNameRef.current = nextHi;
           setHindiVoiceNameState(nextHi);
         }
@@ -475,7 +496,7 @@ export function useOfflineSpeech(
   const shouldUseOnlineHindi =
     preferOnlineVoice &&
     canUseOnlineTargetTts &&
-    (!userPickedHiRef.current || hindiVoiceName === ONLINE_HINDI_VOICE_ID);
+    (!hindiVoiceName || hindiVoiceName === ONLINE_HINDI_VOICE_ID);
 
   const shouldUseOnlineEnglish =
     preferOnlineVoice &&

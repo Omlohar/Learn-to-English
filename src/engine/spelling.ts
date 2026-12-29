@@ -1,7 +1,7 @@
 import { TranslatedParagraph } from './translator';
 
 export type BookPaperTheme = 'white' | 'cream' | 'dark';
-export type BookFontSize = 'sm' | 'md' | 'lg' | 'xl';
+export type BookFontSize = 'xxs' | 'xs' | 's' | 'sm' | 'md' | 'lg' | 'xl';
 
 export interface SpellingLetter {
   char: string;
@@ -63,8 +63,16 @@ export interface BookPageSlice {
 }
 
 export function charsPerPageForSize(fontSize: BookFontSize, learningMode: boolean): number {
-  const base =
-    fontSize === 'sm' ? 980 : fontSize === 'md' ? 760 : fontSize === 'lg' ? 560 : 420;
+  const baseMap: Record<BookFontSize, number> = {
+    xxs: 1950,
+    xs: 1550,
+    s: 1220,
+    sm: 980,
+    md: 760,
+    lg: 560,
+    xl: 420,
+  };
+  const base = baseMap[fontSize] ?? 760;
   return learningMode ? Math.round(base * 0.72) : base;
 }
 
@@ -377,7 +385,17 @@ export function loadBookFontSize(): BookFontSize {
   if (typeof window === 'undefined') return 'md';
   try {
     const saved = localStorage.getItem(BOOK_FONT_KEY);
-    if (saved === 'sm' || saved === 'md' || saved === 'lg' || saved === 'xl') return saved;
+    if (
+      saved === 'xxs' ||
+      saved === 'xs' ||
+      saved === 's' ||
+      saved === 'sm' ||
+      saved === 'md' ||
+      saved === 'lg' ||
+      saved === 'xl'
+    ) {
+      return saved;
+    }
   } catch {
     // ignore storage errors
   }

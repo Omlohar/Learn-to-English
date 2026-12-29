@@ -22,7 +22,12 @@ export function sanitizeEnglishTextForAudio(raw: string): string {
 export function sanitizeHindiTextForAudio(raw: string, keepDanda = true): string {
   const cleaned = raw
     .replace(/[_|\\/<>~^*#[\]{}]+/g, ' ')
+    .replace(/[“”"‘’`]+/g, '')
+    .replace(/(\.\.\.|…)+/g, ', ')
+    .replace(/\s*[—–-]{2,}\s*/g, ', ')
     .replace(/\b[A-Za-z][A-Za-z']*\b/g, (w) => wordToDevanagari(w) || w)
+    .replace(/\s+([।.,!?;:])/g, '$1')
+    .replace(/,\s*,+/g, ',')
     .replace(/\s+/g, ' ')
     .trim();
   return keepDanda ? cleaned : cleaned.replace(/।/g, '. ');
@@ -31,6 +36,9 @@ export function sanitizeHindiTextForAudio(raw: string, keepDanda = true): string
 export function sanitizeIndicTextForAudio(raw: string): string {
   return raw
     .replace(/[_|\\/<>~^*#[\]{}]+/g, ' ')
+    .replace(/[“”"‘’`]+/g, '')
+    .replace(/(\.\.\.|…)+/g, ', ')
+    .replace(/\s*[—–-]{2,}\s*/g, ', ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -38,7 +46,7 @@ export function sanitizeIndicTextForAudio(raw: string): string {
 export function splitTextForOnlineTts(
   raw: string,
   lang: string,
-  maxLen = 155
+  maxLen = 190
 ): string[] {
   const isEn = lang.startsWith('en');
   const isDeva = lang === 'hi' || lang === 'mr' || lang === 'ne';
@@ -50,12 +58,29 @@ export function splitTextForOnlineTts(
   if (!text) return [];
   if (text.length <= maxLen) return [text];
 
-  const safeParts = text
-    .replace(/([।.!?,;:])\s+/g, '$1\n')
-    .replace(/([。！？，；：])/g, '$1\n')
+  // First split at full sentence boundaries so TTS keeps natural sentence intonation
+  const sentenceParts = text
+    .replace(/([।.!?])\s+/g, '$1\n')
+    .replace(/([。！？])/g, '$1\n')
     .split('\n')
     .map((p) => p.trim())
     .filter(Boolean);
+
+  // Only split overly long sentences at clause punctuation (comma/semicolon/colon)
+  const safeParts: string[] = [];
+  for (const s of sentenceParts) {
+    if (s.length <= maxLen) {
+      safeParts.push(s);
+    } else {
+      const clauses = s
+        .replace(/([,;:])\s+/g, '$1\n')
+        .replace(/([，；：])/g, '$1\n')
+        .split('\n')
+        .map((p) => p.trim())
+        .filter(Boolean);
+      safeParts.push(...clauses);
+    }
+  }
 
   const chunks: string[] = [];
   let current = '';
@@ -109,7 +134,7 @@ export function splitTextForOnlineTts(
   return chunks;
 }
 
-export function splitHindiForTts(raw: string, maxLen = 155): string[] {
+export function splitHindiForTts(raw: string, maxLen = 190): string[] {
   return splitTextForOnlineTts(raw, 'hi', maxLen);
 }
 
@@ -318,10 +343,24 @@ export function stopOnlineAudio(): void {
 export const stopOnlineHindiAudio = stopOnlineAudio;
 
 function toAudioPlaybackRate(speechRate: number): number {
-  if (speechRate <= 0.58) return 0.72;
-  if (speechRate <= 0.74) return 0.84;
-  if (speechRate >= 0.98) return 1.1;
-  return 0.96;
+  if (!Number.isFinite(speechRate)) return 1.0;
+  return Math.max(0.7, Math.min(1.25, Number(speechRate.toFixed(2))));
+}
+
+function applyNaturalPitchAndRate(audio: HTMLAudioElement, playbackRate: number): void {
+  try {
+    const pitchEl = audio as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      mozPreservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+    };
+    if ('preservesPitch' in pitchEl) pitchEl.preservesPitch = true;
+    if ('mozPreservesPitch' in pitchEl) pitchEl.mozPreservesPitch = true;
+    if ('webkitPreservesPitch' in pitchEl) pitchEl.webkitPreservesPitch = true;
+    audio.playbackRate = playbackRate;
+  } catch {
+    // ignore unsupported playbackRate / preservesPitch error
+  }
 }
 
 export interface OnlineTtsOptions {
@@ -345,7 +384,7 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
   }
 
   const directEl = getDirectAudio();
-  const chunks = splitTextForOnlineTts(text, lang, 155);
+  const chunks = splitTextForOnlineTts(text, lang, 190);
   if (!directEl || chunks.length === 0) {
     onFail();
     return;
@@ -425,11 +464,7 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
 
     audio.onloadedmetadata = () => {
       if (settled || myToken !== activePlayToken) return;
-      try {
-        audio.playbackRate = playbackRate;
-      } catch {
-        // ignore unsupported playbackRate error
-      }
+      applyNaturalPitchAndRate(audio, playbackRate);
     };
     audio.oncanplay = () => {
       if (!settled && myToken === activePlayToken) clearLoadTimeout();
@@ -439,11 +474,7 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
       clearLoadTimeout();
       audioUnlocked = true;
       cancelBrowserSpeechSynthesis();
-      try {
-        audio.playbackRate = playbackRate;
-      } catch {
-        // ignore unsupported playbackRate error
-      }
+      applyNaturalPitchAndRate(audio, playbackRate);
     };
     audio.ontimeupdate = () => {
       if (settled || myToken !== activePlayToken || !onProgress) return;
@@ -469,7 +500,7 @@ export function speakTextOnline(text: string, opts: OnlineTtsOptions): void {
       audio.muted = false;
       audio.volume = 1;
       audio.src = ttsUrl;
-      audio.playbackRate = playbackRate;
+      applyNaturalPitchAndRate(audio, playbackRate);
       if (boostEl && boostAudioCtx && boostAudioCtx.state === 'suspended') {
         void boostAudioCtx.resume().catch(() => {});
       }
