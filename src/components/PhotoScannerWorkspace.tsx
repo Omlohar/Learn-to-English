@@ -252,15 +252,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         const requestedSel = overrideSelection ?? sourceSelection;
         const effectiveSelection: SourceLangSelection =
           requestedSel === 'auto' && !preferOnline ? 'en' : requestedSel;
-        const {
-          text,
-          confidence,
-          dictRatio,
-          detectedLang,
-          noticeHi,
-          offlineFallbackUsed,
-          needsManualLangChoice,
-        } = await runSmartMultilingualOCR(
+        let ocrResult = await runSmartMultilingualOCR(
           imgSrc,
           effectiveSelection,
           (pct, label) => {
@@ -278,6 +270,65 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
         );
 
         if (controller.signal.aborted) return;
+
+        // If user left dropdown on English (not an explicit quick-retry tap) and online English OCR
+        // produced obvious non-Latin gibberish (like Chinese misread as "AXEHT, RAARF!"),
+        // automatically retry with OSD script detection once.
+        if (
+          !overrideSelection &&
+          effectiveSelection === 'en' &&
+          preferOnline &&
+          ocrResult.text.trim().length >= 3 &&
+          ocrResult.confidence > 0 &&
+          ocrResult.confidence < 48 &&
+          ocrResult.dictRatio < 0.25
+        ) {
+          setOcrStatus(
+            uiMsg(
+              'Not clear English — auto-detecting language...',
+              'અંગ્રેજી સ્પષ્ટ નથી — ભાષા આપમેળે ઓળખાઈ રહી છે...',
+              'अंग्रेज़ी अक्षर साफ़ नहीं मिले — अपने आप सही भाषा पहचानी जा रही है...'
+            )
+          );
+          try {
+            const autoRetry = await runSmartMultilingualOCR(
+              imgSrc,
+              'auto',
+              (pct, label) => {
+                if (!controller.signal.aborted) {
+                  setOcrProgress(Math.max(pct, 10));
+                  setOcrStatus(label);
+                }
+              },
+              {
+                rotationDeg: rot,
+                mode,
+                crop: cropRegion,
+                signal: controller.signal,
+              }
+            );
+            if (controller.signal.aborted) return;
+            if (
+              autoRetry.needsManualLangChoice ||
+              (autoRetry.detectedLang !== 'en' && autoRetry.text.trim().length >= 2) ||
+              autoRetry.confidence > ocrResult.confidence + 8
+            ) {
+              ocrResult = autoRetry;
+            }
+          } catch (retryErr) {
+            if (isOCRCancelledError(retryErr) || controller.signal.aborted) return;
+            // Keep original low-confidence English result + show quick language picker
+          }
+        }
+
+        const {
+          text,
+          confidence,
+          dictRatio,
+          detectedLang,
+          noticeHi,
+          needsManualLangChoice,
+        } = ocrResult;
 
         const cleanText = text.trim();
         if (needsManualLangChoice) {
@@ -1081,6 +1132,35 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                 </div>
               )}
 
+              {/* 1-Tap Direct Language Picker (shown above draft so mobile users see it without scrolling!) */}
+              {showQuickLangPicker && !isProcessing && (
+                <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5">
+                  <p className="text-[11px] font-semibold text-emerald-950">
+                    {uiMsg(
+                      'Fast direct scan (pick the photo language):',
+                      'ઝડપી સીધો સ્કેન (ફોટોની ભાષા પસંદ કરો):',
+                      'तेज़ सीधा स्कैन (फ़ोटो की सही भाषा चुनें):'
+                    )}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_RETRY_LANGS.map((lang) => (
+                      <button
+                        key={lang.code}
+                        type="button"
+                        onClick={() => handleQuickLangRetry(lang.code)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                          sourceSelection === lang.code
+                            ? 'border-emerald-700 bg-emerald-700 text-white'
+                            : 'border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100'
+                        }`}
+                      >
+                        {uiMsg(lang.labelEn, lang.labelGu, lang.labelHi)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Low-Confidence / Uncertain Language Review Box */}
               {lowConfidenceDraft && !isProcessing && (
                 <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
@@ -1090,9 +1170,9 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       <p className="font-semibold">
                         {lowConfidenceDraft.needsManualLangChoice
                           ? uiMsg(
-                              'Pick the photo language to scan directly',
-                              'ફોટોની ભાષા પસંદ કરી તરત સ્કેન કરો',
-                              'फ़ोटो की भाषा चुनकर तुरंत स्कैन करें'
+                              'Pick the photo language above to scan directly',
+                              'ઉપરથી ફોટોની ભાષા પસંદ કરી તરત સ્કેન કરો',
+                              'ऊपर से फ़ोटो की भाषा चुनकर तुरंत स्कैन करें'
                             )
                           : uiMsg(
                               `Text may be slightly unclear (clarity ${lowConfidenceDraft.confidence}%)`,
@@ -1104,9 +1184,9 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                         {lowConfidenceDraft.needsManualLangChoice
                           ? lowConfidenceDraft.noticeHi
                           : uiMsg(
-                              'If any words look wrong, pick the right language, crop tighter, or edit below:',
-                              'જો શબ્દો ખોટા દેખાય તો સાચી ભાષા પસંદ કરો, ક્રોપ કરો, અથવા નીચે સુધારીને વાંચો:',
-                              'अगर शब्द गलत दिखें तो सही भाषा चुनें, फ़ोटो क्रॉप करें, या नीचे सही करके पढ़ें:'
+                              'If any words look wrong, pick the right language above, crop tighter, or edit below:',
+                              'જો શબ્દો ખોટા દેખાય તો ઉપરથી સાચી ભાષા પસંદ કરો, ક્રોપ કરો, અથવા નીચે સુધારીને વાંચો:',
+                              'अगर शब्द गलत दिखें तो ऊपर से सही भाषा चुनें, फ़ोटो क्रॉप करें, या नीचे सही करके पढ़ें:'
                             )}
                       </p>
                     </div>
@@ -1165,35 +1245,6 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
                       </button>
                     </div>
                   )}
-                </div>
-              )}
-
-              {/* 1-Tap Direct Language Picker (skips OSD download on slow mobile networks!) */}
-              {showQuickLangPicker && !isProcessing && (
-                <div className="space-y-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5">
-                  <p className="text-[11px] font-semibold text-emerald-950">
-                    {uiMsg(
-                      'Fast direct scan (skip auto-detect):',
-                      'ઝડપી સીધો સ્કેન (ઓટો-ઓળખ વગર):',
-                      'तेज़ सीधा स्कैन (बिना ऑटो-डिटेक्ट इंतज़ार के):'
-                    )}
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {QUICK_RETRY_LANGS.map((lang) => (
-                      <button
-                        key={lang.code}
-                        type="button"
-                        onClick={() => handleQuickLangRetry(lang.code)}
-                        className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
-                          sourceSelection === lang.code
-                            ? 'border-emerald-700 bg-emerald-700 text-white'
-                            : 'border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100'
-                        }`}
-                      >
-                        {uiMsg(lang.labelEn, lang.labelGu, lang.labelHi)}
-                      </button>
-                    ))}
-                  </div>
                 </div>
               )}
 
