@@ -1409,6 +1409,7 @@ export async function runSmartMultilingualOCR(
     detectLanguageFromText,
     detectLanguageOnline,
     getTesseractLangForScript,
+    isScriptCompatibleWithLang,
   } = await import('./sourceDetect');
 
   const { rotationDeg = 0, crop, mode: requestedMode = 'auto', signal } = options;
@@ -1677,18 +1678,19 @@ export async function runSmartMultilingualOCR(
 
         // If Chinese pack spotted Japanese Kana, auto-label as Japanese
         const kanaHits = (cleaned.match(/[\u3040-\u30FF]/g) || []).length;
-        if (detectedFamily === 'han' && kanaHits >= 2) {
+        if (detectedFamily === 'han' && kanaHits >= 1) {
           finalLang = 'ja';
           onlineConfirmed = true;
         } else if (
           isOnlineNow &&
+          localDet.confidence !== 'high' &&
           (detectedFamily === 'arabic' ||
             detectedFamily === 'devanagari' ||
             detectedFamily === 'han')
         ) {
           // Confirm Arabic vs Persian, Devanagari (hi/mr/ne/sa), and Han (zh-CN/zh-TW/ja)
           const onlineDet = await detectLanguageOnline(cleaned, signal);
-          if (onlineDet) {
+          if (onlineDet && isScriptCompatibleWithLang(cleaned, onlineDet)) {
             finalLang = onlineDet;
             onlineConfirmed = true;
           }
@@ -1752,8 +1754,12 @@ export async function runSmartMultilingualOCR(
     };
   }
 
-  const onlineDet = isOnlineNow ? await detectLanguageOnline(enRes.text, signal) : null;
-  const finalLang = onlineDet || localDet.lang;
+  const onlineDet =
+    isOnlineNow && localDet.confidence !== 'high'
+      ? await detectLanguageOnline(enRes.text, signal)
+      : null;
+  const finalLang =
+    onlineDet && isScriptCompatibleWithLang(enRes.text, onlineDet) ? onlineDet : localDet.lang;
 
   // If a non-English Latin language with diacritics was detected, refine with its fast native pack
   if (finalLang !== 'en' && getSourceLanguage(finalLang).scriptFamily === 'latin' && isOnlineNow) {

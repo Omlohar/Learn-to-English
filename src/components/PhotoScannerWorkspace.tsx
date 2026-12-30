@@ -34,6 +34,8 @@ import {
   detectLanguageFromText,
   detectLanguageOnline,
   detectScriptOverride,
+  isScriptCompatibleWithLang,
+  isUnsupportedIndicText,
 } from '../engine/sourceDetect';
 import { useUiLang } from '../engine/uiLang';
 
@@ -445,14 +447,23 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       if (!trimmed || isDetectingText) return;
 
       let detected: SourceLangCode = sourceSelection === 'auto' ? 'en' : sourceSelection;
-      if (sourceSelection === 'auto') {
+      let detectNotice: string | undefined;
+      if (isUnsupportedIndicText(trimmed)) {
+        detectNotice = uiMsg(
+          'This Indic script (e.g. Gujarati/Bengali/Punjabi/Tamil) is supported for meanings, not yet as a source reader language.',
+          'આ ભારતીય લિપિ (ગુજરાતી/બંગાળી/પંજાબી/તમિલ વગેરે) અર્થ માટે ઉપલબ્ધ છે, વાંચન ભાષા તરીકે હજી નહીં.',
+          'यह भारतीय लिपि (गुजराती/बांग्ला/पंजाबी/तमिल आदि) अभी अर्थ भाषा के लिए उपलब्ध है, स्रोत पाठ पहचान के लिए नहीं।'
+        );
+      } else if (sourceSelection === 'auto') {
         const localDet = detectLanguageFromText(trimmed);
         detected = localDet.lang;
         if (preferOnline && localDet.confidence !== 'high') {
           setIsDetectingText(true);
           try {
             const onlineDet = await detectLanguageOnline(trimmed);
-            if (onlineDet) detected = onlineDet;
+            if (onlineDet && isScriptCompatibleWithLang(trimmed, onlineDet)) {
+              detected = onlineDet;
+            }
           } finally {
             setIsDetectingText(false);
           }
@@ -474,7 +485,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             : firstLine
           : uiMsg(`My ${label} Lesson`, `મારો ${label} પાઠ`, `मेरा ${label} पाठ`));
       setPasteHint('');
-      onChapterReady(autoTitle, trimmed, 'text', detected);
+      onChapterReady(autoTitle, trimmed, 'text', detected, detectNotice);
     },
     [isDetectingText, onChapterReady, preferOnline, sourceSelection, uiLang, uiMsg]
   );

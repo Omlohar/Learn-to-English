@@ -16,6 +16,8 @@ import {
   SourceLangSelection,
   TargetLangCode,
   WORLD_LANGUAGES,
+  loadSavedSourceLang,
+  saveSourceLang,
 } from './engine/languages';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { detectScriptOverride } from './engine/sourceDetect';
@@ -68,9 +70,16 @@ export default function App() {
   }, [theme]);
 
   const [targetLang, setTargetLang] = useState<TargetLangCode>('hi');
-  const [sourceSelection, setSourceSelection] = useState<SourceLangSelection>('en');
+  const [sourceSelection, setSourceSelection] = useState<SourceLangSelection>(() =>
+    loadSavedSourceLang()
+  );
   const [activeSourceLang, setActiveSourceLang] = useState<SourceLangCode>('en');
   const [sourceNotice, setSourceNotice] = useState<string | null>(null);
+
+  const handleChangeSourceSelection = (next: SourceLangSelection) => {
+    setSourceSelection(next);
+    saveSourceLang(next);
+  };
 
   useEffect(() => {
     try {
@@ -402,7 +411,7 @@ export default function App() {
                     value={sourceSelection}
                     onChange={(e) => {
                       const next = e.target.value as SourceLangSelection;
-                      setSourceSelection(next);
+                      handleChangeSourceSelection(next);
                     }}
                     className="h-7 w-full min-w-0 sm:w-auto sm:max-w-[155px] rounded-lg border border-blue-200 bg-blue-50/70 px-1.5 sm:px-2 text-[10px] sm:text-xs font-semibold text-blue-900 focus:border-blue-700 focus:bg-white focus:outline-none"
                   >
@@ -521,7 +530,7 @@ export default function App() {
                     }}
                     targetLang={targetLang}
                     sourceSelection={sourceSelection}
-                    onSelectSourceLang={(lang) => setSourceSelection(lang)}
+                    onSelectSourceLang={handleChangeSourceSelection}
                     preferOnline={effectiveOnline}
                     onChapterReady={handleChapterReady}
                     onOpenBooks={() => setActiveTab('library')}
@@ -556,12 +565,18 @@ export default function App() {
                   }
                 }}
                 onUpdateText={(t, txt) => {
+                  const langOverride = detectScriptOverride(txt, activeSourceLang);
+                  const nextLang = langOverride || activeSourceLang;
                   setCurrentTitle(t);
                   setCurrentText(txt);
+                  if (langOverride) {
+                    setActiveSourceLang(langOverride);
+                  }
                   if (activeBookRef) {
                     updateBookChapter(activeBookRef.bookId, activeBookRef.chapterId, {
                       title: t,
                       rawText: txt,
+                      sourceLang: nextLang,
                     });
                   }
                 }}

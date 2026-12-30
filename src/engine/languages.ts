@@ -724,14 +724,14 @@ export function saveTargetLang(code: TargetLangCode): void {
 }
 
 export function loadSavedSourceLang(): SourceLangSelection {
-  if (typeof window === 'undefined') return 'en';
+  if (typeof window === 'undefined') return 'auto';
   try {
     const saved = localStorage.getItem(SOURCE_LANG_STORAGE_KEY);
     if (saved === 'auto' || isValidSourceLang(saved)) return saved;
   } catch {
     // ignore storage errors
   }
-  return 'en';
+  return 'auto';
 }
 
 export function saveSourceLang(code: SourceLangSelection): void {
@@ -746,8 +746,8 @@ export function saveSourceLang(code: SourceLangSelection): void {
 export function matchesLanguageScript(text: string, code: TargetLangCode): boolean {
   const info = getTargetLanguage(code);
   if (info.isLatinScript) {
-    // Ensure Latin-script world languages never accept leaked Devanagari/CJK/Arabic text
-    if (/[\u0900-\u097F\u0600-\u06FF\u0400-\u04FF\u4E00-\u9FFF]/.test(text)) {
+    // Ensure Latin-script world languages never accept leaked Indic/CJK/Hangul/Kana/Thai/Arabic/Cyrillic text
+    if (/[\u0900-\u0DFF\u0600-\u06FF\u0400-\u04FF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF]/.test(text)) {
       return false;
     }
   }
