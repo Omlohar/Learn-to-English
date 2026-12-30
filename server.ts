@@ -57,6 +57,23 @@ async function startServer() {
     next();
   });
 
+  // Direct one-click file download for standalone single-file PadhoGuide.html
+  app.get('/api/download-html', (_req, res) => {
+    const candidates = [
+      path.join(__dirname, 'dist', 'PadhoGuide.html'),
+      path.join(__dirname, 'public', 'PadhoGuide.html'),
+    ];
+    const filePath = candidates.find((p) => fs.existsSync(p));
+    if (!filePath) {
+      res.status(404).json({ error: 'PadhoGuide.html is not built yet' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', 'attachment; filename="PadhoGuide.html"');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(filePath);
+  });
+
   // Same-origin TTS audio relay so Web Audio Voice Booster works without CORS blocking
   app.get('/api/tts', async (req, res) => {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
