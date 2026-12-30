@@ -1038,6 +1038,14 @@ function mapOsdScriptToFamily(scriptName: string): import('./languages').ScriptF
   const s = (scriptName || '').toLowerCase().trim();
   if (!s) return null;
   if (s.includes('devanagari')) return 'devanagari';
+  if (s.includes('bengali')) return 'bengali';
+  if (s.includes('gurmukhi') || s.includes('punjabi')) return 'gurmukhi';
+  if (s.includes('gujarati')) return 'gujarati';
+  if (s.includes('oriya') || s.includes('odia')) return 'odia';
+  if (s.includes('tamil')) return 'tamil';
+  if (s.includes('telugu')) return 'telugu';
+  if (s.includes('kannada')) return 'kannada';
+  if (s.includes('malayalam')) return 'malayalam';
   if (s.includes('arabic')) return 'arabic';
   if (s.includes('cyrillic')) return 'cyrillic';
   if (s.includes('japanese') || s.includes('hiragana') || s.includes('katakana')) return 'japanese';
@@ -1372,6 +1380,22 @@ function defaultLangForScript(
   switch (family) {
     case 'devanagari':
       return 'hi';
+    case 'bengali':
+      return 'bn';
+    case 'gurmukhi':
+      return 'pa';
+    case 'gujarati':
+      return 'gu';
+    case 'odia':
+      return 'or';
+    case 'tamil':
+      return 'ta';
+    case 'telugu':
+      return 'te';
+    case 'kannada':
+      return 'kn';
+    case 'malayalam':
+      return 'ml';
     case 'arabic':
       return 'ar';
     case 'cyrillic':
@@ -1610,20 +1634,24 @@ export async function runSmartMultilingualOCR(
   if (detectedFamily && detectedFamily !== 'latin') {
     const tessLang = getTesseractLangForScript(detectedFamily);
     const fallbackLang = defaultLangForScript(detectedFamily);
-    const packLabel =
-      detectedFamily === 'han'
-        ? 'चीनी OCR पैक'
-        : detectedFamily === 'japanese'
-          ? 'जापानी OCR पैक'
-          : detectedFamily === 'devanagari'
-            ? 'देवनागरी OCR पैक'
-            : detectedFamily === 'korean'
-              ? 'कोरियाई OCR पैक'
-              : detectedFamily === 'thai'
-                ? 'थाई OCR पैक'
-                : detectedFamily === 'cyrillic'
-                  ? 'रूसी OCR पैक'
-                  : 'अरबी OCR पैक';
+    const packLabels: Record<string, string> = {
+      han: 'चीनी OCR पैक',
+      japanese: 'जापानी OCR पैक',
+      devanagari: 'देवनागरी OCR पैक',
+      bengali: 'बांग्ला OCR पैक',
+      gurmukhi: 'पंजाबी OCR पैक',
+      gujarati: 'गुजराती OCR पैक',
+      odia: 'ओडिया OCR पैक',
+      tamil: 'तमिल OCR पैक',
+      telugu: 'तेलुगु OCR पैक',
+      kannada: 'कन्नड़ OCR पैक',
+      malayalam: 'मलयालम OCR पैक',
+      korean: 'कोरियाई OCR पैक',
+      thai: 'थाई OCR पैक',
+      cyrillic: 'रूसी OCR पैक',
+      arabic: 'अरबी / उर्दू OCR पैक',
+    };
+    const packLabel = packLabels[detectedFamily] || 'OCR पैक';
 
     let cleanupFn: (() => Promise<void>) | null = null;
     try {
@@ -1686,9 +1714,10 @@ export async function runSmartMultilingualOCR(
           localDet.confidence !== 'high' &&
           (detectedFamily === 'arabic' ||
             detectedFamily === 'devanagari' ||
+            detectedFamily === 'bengali' ||
             detectedFamily === 'han')
         ) {
-          // Confirm Arabic vs Persian, Devanagari (hi/mr/ne/sa), and Han (zh-CN/zh-TW/ja)
+          // Confirm Arabic/Persian/Urdu, Devanagari (hi/mr/ne/sa), Bengali/Assamese, and Han (zh-CN/zh-TW/ja)
           const onlineDet = await detectLanguageOnline(cleaned, signal);
           if (onlineDet && isScriptCompatibleWithLang(cleaned, onlineDet)) {
             finalLang = onlineDet;

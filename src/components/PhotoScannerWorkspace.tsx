@@ -35,7 +35,6 @@ import {
   detectLanguageOnline,
   detectScriptOverride,
   isScriptCompatibleWithLang,
-  isUnsupportedIndicText,
 } from '../engine/sourceDetect';
 import { useUiLang } from '../engine/uiLang';
 
@@ -68,7 +67,19 @@ const QUICK_RETRY_LANGS: Array<{
   { code: 'zh-CN', labelEn: 'Chinese', labelGu: 'ચીની', labelHi: 'चीनी' },
   { code: 'zh-TW', labelEn: 'Trad. Chinese', labelGu: 'પરંપ. ચીની', labelHi: 'पारंपरिक चीनी' },
   { code: 'hi', labelEn: 'Hindi', labelGu: 'હિન્દી', labelHi: 'हिंदी' },
+  { code: 'gu', labelEn: 'Gujarati', labelGu: 'ગુજરાતી', labelHi: 'गुजराती' },
+  { code: 'mr', labelEn: 'Marathi', labelGu: 'મરાઠી', labelHi: 'मराठी' },
+  { code: 'bn', labelEn: 'Bengali', labelGu: 'બંગાળી', labelHi: 'बांग्ला' },
+  { code: 'pa', labelEn: 'Punjabi', labelGu: 'પંજાબી', labelHi: 'पंजाबी' },
+  { code: 'ta', labelEn: 'Tamil', labelGu: 'તમિલ', labelHi: 'तमिल' },
+  { code: 'te', labelEn: 'Telugu', labelGu: 'તેલુગુ', labelHi: 'तेलुगु' },
+  { code: 'kn', labelEn: 'Kannada', labelGu: 'કન્નડ', labelHi: 'कन्नड़' },
+  { code: 'ml', labelEn: 'Malayalam', labelGu: 'મલયાલમ', labelHi: 'मलयालम' },
+  { code: 'or', labelEn: 'Odia', labelGu: 'ઓડિયા', labelHi: 'ओडिया' },
+  { code: 'as', labelEn: 'Assamese', labelGu: 'આસામી', labelHi: 'असमिया' },
+  { code: 'ne', labelEn: 'Nepali', labelGu: 'નેપાળી', labelHi: 'नेपाली' },
   { code: 'sa', labelEn: 'Sanskrit', labelGu: 'સંસ્કૃત', labelHi: 'संस्कृत' },
+  { code: 'ur', labelEn: 'Urdu', labelGu: 'ઉર્દૂ', labelHi: 'उर्दू' },
   { code: 'en', labelEn: 'English', labelGu: 'અંગ્રેજી', labelHi: 'इंग्लिश' },
   { code: 'ja', labelEn: 'Japanese', labelGu: 'જાપાની', labelHi: 'जापानी' },
   { code: 'ko', labelEn: 'Korean', labelGu: 'કોરિયાઈ', labelHi: 'कोरियाई' },
@@ -498,14 +509,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       if (!trimmed || isDetectingText) return;
 
       let detected: SourceLangCode = sourceSelection === 'auto' ? 'en' : sourceSelection;
-      let detectNotice: string | undefined;
-      if (isUnsupportedIndicText(trimmed)) {
-        detectNotice = uiMsg(
-          'This Indic script (e.g. Gujarati/Bengali/Punjabi/Tamil) is supported for meanings, not yet as a source reader language.',
-          'આ ભારતીય લિપિ (ગુજરાતી/બંગાળી/પંજાબી/તમિલ વગેરે) અર્થ માટે ઉપલબ્ધ છે, વાંચન ભાષા તરીકે હજી નહીં.',
-          'यह भारतीय लिपि (गुजराती/बांग्ला/पंजाबी/तमिल आदि) अभी अर्थ भाषा के लिए उपलब्ध है, स्रोत पाठ पहचान के लिए नहीं।'
-        );
-      } else if (sourceSelection === 'auto') {
+      if (sourceSelection === 'auto') {
         const localDet = detectLanguageFromText(trimmed);
         detected = localDet.lang;
         if (preferOnline && localDet.confidence !== 'high') {
@@ -536,7 +540,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             : firstLine
           : uiMsg(`My ${label} Lesson`, `મારો ${label} પાઠ`, `मेरा ${label} पाठ`));
       setPasteHint('');
-      onChapterReady(autoTitle, trimmed, 'text', detected, detectNotice);
+      onChapterReady(autoTitle, trimmed, 'text', detected);
     },
     [isDetectingText, onChapterReady, preferOnline, sourceSelection, uiLang, uiMsg]
   );
