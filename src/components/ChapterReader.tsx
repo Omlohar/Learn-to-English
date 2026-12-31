@@ -1260,17 +1260,6 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {sourceNotice}
           </p>
         )}
-        {(sourceLang === 'zh-CN' || sourceLang === 'zh-TW') &&
-          !preferOnline &&
-          Object.keys(onlineRomanMap).length === 0 && (
-            <p className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[10px] leading-relaxed text-slate-700">
-              {uiMsg(
-                'Turn on internet to load Pinyin pronunciation for Chinese characters (offline shows original text).',
-                'ચીની અક્ષરોના ઉચ્ચારણ માટે ઇન્ટરનેટ ચાલુ કરો.',
-                'चीनी अक्षरों का पिनयिन उच्चारण देखने के लिए इंटरनेट चालू करें (ऑफ़लाइन में केवल मूल चीनी अक्षर दिखते हैं)।'
-              )}
-            </p>
-          )}
 
         {/* Audio & Pause/Resume/Restart Controls Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
@@ -2387,11 +2376,7 @@ export const ChapterReader: React.FC<ChapterReaderProps> = ({
             {(activePane === 'all' || activePane === 'pron') && (
               <div className={activePane === 'all' ? 'border-t border-slate-100 pt-3' : ''}>
                 <h2 className="text-[11px] font-semibold text-blue-700">
-                  {t.sectionPronTitle} (
-                  {pronIsDeva && langInfo.category === 'world'
-                    ? uiMsg('Devanagari', 'હિન્દી લિપિ', 'हिंदी लिपि')
-                    : targetName}
-                  )
+                  {t.sectionPronTitle} ({targetName})
                 </h2>
                 <div className="mt-2 space-y-3">
                   {paragraphs.map((para, pIdx) => {

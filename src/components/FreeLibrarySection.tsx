@@ -349,21 +349,21 @@ export const FreeLibrarySection: React.FC<FreeLibrarySectionProps> = ({
           )
         : source === 'archive'
           ? uiMsg(
-              'Internet Archive — Millions of free open-access Hindi, Sanskrit, Marathi & world books.',
-              'Internet Archive — લાખો મફત હિન્દી, સંસ્કૃત, મરાઠી અને વિશ્વ પુસ્તકો.',
-              'Internet Archive — लाखों मुफ़्त हिंदी, संस्कृत, मराठी व विश्व किताबें (केवल खुली किताबें)।'
+              'Internet Archive — Free open-access English, Hindi, Sanskrit, Marathi & Indian books.',
+              'Internet Archive — મફત અંગ્રેજી, હિન્દી, સંસ્કૃત, મરાઠી અને ભારતીય પુસ્તકો.',
+              'Internet Archive — मुफ़्त इंग्लिश, हिंदी, संस्कृत, मराठी व भारतीय किताबें (केवल खुली किताबें)।'
             )
         : source === 'wikisource'
           ? uiMsg(
-              'Wikisource — Free Sanskrit, Hindi, Gujarati & world classic literature.',
-              'Wikisource — સંસ્કૃત, હિન્દી, ગુજરાતી અને વિશ્વ સાહિત્ય.',
-              'Wikisource — मुफ़्त संस्कृत, हिंदी, गुजराती व विश्व साहित्य।'
+              'Wikisource — Free English, Sanskrit, Hindi, Gujarati & Indian classic literature.',
+              'Wikisource — મફત અંગ્રેજી, સંસ્કૃત, હિન્દી, ગુજરાતી અને ભારતીય સાહિત્ય.',
+              'Wikisource — मुफ़्त इंग्लिश, संस्कृत, हिंदी, गुजराती व भारतीय साहित्य।'
             )
           : source === 'wikipedia'
             ? uiMsg(
-                'Wikipedia — Free knowledge articles in Indian & world languages.',
-                'Wikipedia — ભારતીય અને વિશ્વ ભાષાઓમાં મફત લેખો.',
-                'Wikipedia — भारतीय व विश्व भाषाओं में मुफ़्त ज्ञानवर्धक लेख।'
+                'Wikipedia — Free knowledge articles in English & Indian languages.',
+                'Wikipedia — અંગ્રેજી અને ભારતીય ભાષાઓમાં મફત લેખો.',
+                'Wikipedia — इंग्लिश व भारतीय भाषाओं में मुफ़्त ज्ञानवर्धक लेख।'
               )
             : source === 'openlibrary'
               ? uiMsg(

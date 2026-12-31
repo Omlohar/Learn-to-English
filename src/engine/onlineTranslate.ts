@@ -1,7 +1,7 @@
 import {
   SourceLangCode,
   TargetLangCode,
-  getTargetLanguage,
+  getSourceLanguage,
   matchesLanguageScript,
 } from './languages';
 import { normalizeSourceLookupWord } from './foreignPhonetics';
@@ -10,12 +10,12 @@ import { normalizeSourceLookupWord } from './foreignPhonetics';
  * Keyless browser-side online translation (zero API keys, zero backend).
  * Primary: Google Translate GTX endpoint (with automatic 429/error cooldown).
  * Fallback: MyMemory public API (CORS `*`).
- * Supports 17 source languages (English, Sanskrit, 15 World) -> 29 target languages (14 Indian + 15 World).
+ * Supports English + 14 Indian languages (15 source, 14 Indian target).
  * Caches verified native-script results in localStorage for future offline reads.
  */
 
-const HINDI_CACHE_KEY = 'padhoguide_online_hi_cache_v1';
-const HINDI_WORD_CACHE_KEY = 'padhoguide_word_hi_cache_v1';
+const HINDI_CACHE_KEY = 'padhoguide_online_hi_cache_v2';
+const HINDI_WORD_CACHE_KEY = 'padhoguide_word_hi_cache_v2';
 const MAX_CACHE_ENTRIES = 350;
 const MAX_WORD_CACHE_ENTRIES = 1500;
 
@@ -25,19 +25,21 @@ const romanCache = new Map<string, string>();
 
 // Short cooldown if Google GTX rate-limits (HTTP 429) so we switch immediately to MyMemory
 let gtxCooldownUntil = 0;
+// Cooldown if MyMemory returns daily-quota 429 so we stop wasting retries on every sentence/word
+let myMemoryCooldownUntil = 0;
 
 function sentenceCacheKey(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): string {
   if (sourceLang === 'en') {
-    return lang === 'hi' ? HINDI_CACHE_KEY : `padhoguide_online_${lang}_cache_v1`;
+    return lang === 'hi' ? HINDI_CACHE_KEY : `padhoguide_online_${lang}_cache_v2`;
   }
-  return `padhoguide_online_${sourceLang}_${lang}_cache_v1`;
+  return `padhoguide_online_${sourceLang}_${lang}_cache_v2`;
 }
 
 function wordCacheKey(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): string {
   if (sourceLang === 'en') {
-    return lang === 'hi' ? HINDI_WORD_CACHE_KEY : `padhoguide_word_${lang}_cache_v1`;
+    return lang === 'hi' ? HINDI_WORD_CACHE_KEY : `padhoguide_word_${lang}_cache_v2`;
   }
-  return `padhoguide_word_${sourceLang}_${lang}_cache_v1`;
+  return `padhoguide_word_${sourceLang}_${lang}_cache_v2`;
 }
 
 function normalizeSentenceKey(raw: string): string {
@@ -48,8 +50,61 @@ function normalizeLookupWord(raw: string, sourceLang: SourceLangCode = 'en'): st
   return normalizeSourceLookupWord(raw, sourceLang);
 }
 
+function decodeHtmlEntities(raw: string, preserveNewlines = false): string {
+  if (!raw) return '';
+  const decoded = raw
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+  if (preserveNewlines) {
+    return decoded
+      .split(/\r?\n/)
+      .map((line) => line.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim())
+      .join('\n')
+      .trim();
+  }
+  return decoded.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function isBadTranslationString(text: string): boolean {
-  return /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE|PLEASE SELECT TWO|^\s*0\s*मी\s*\(/i.test(text);
+  return /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE|PLEASE SELECT TWO|NO QUERY|my\s*memory\s*translate|zodiac\s+symbol\s+for|essay\s+on\b|^\s*0\s*मी\s*\(|<[^>]+>|à´|àµ|â€™|â€œ|â€\x9d/i.test(
+    text
+  );
+}
+
+/** Rejects obvious cross-Indic script mixing (e.g. Bengali virama leaked into Sanskrit/Hindi). */
+function hasForeignIndicMix(text: string, targetLang: TargetLangCode): boolean {
+  const family = getSourceLanguage(targetLang).scriptFamily;
+  const blockRanges: Array<[string, RegExp]> = [
+    ['devanagari', /[\u0900-\u0963\u0966-\u097F]/],
+    ['bengali', /[\u0980-\u09FF]/],
+    ['gurmukhi', /[\u0A00-\u0A7F]/],
+    ['gujarati', /[\u0A80-\u0AFF]/],
+    ['odia', /[\u0B00-\u0B7F]/],
+    ['tamil', /[\u0B80-\u0BFF]/],
+    ['telugu', /[\u0C00-\u0C7F]/],
+    ['kannada', /[\u0C80-\u0CFF]/],
+    ['malayalam', /[\u0D00-\u0D7F]/],
+  ];
+  // Only guard Indic script families (skip Urdu Arabic script)
+  if (!blockRanges.some(([f]) => f === family)) return false;
+  for (const [f, re] of blockRanges) {
+    if (f !== family && re.test(text)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function normalizeComparisonText(raw: string): string {
@@ -62,11 +117,11 @@ function normalizeComparisonText(raw: string): string {
 
 function isValidEnglishPivotText(text: string | null | undefined): text is string {
   if (!text) return false;
-  const trimmed = text.trim();
+  const trimmed = decodeHtmlEntities(text);
   if (!trimmed || isBadTranslationString(trimmed)) return false;
   const latinCount = (trimmed.match(/[A-Za-z]/g) || []).length;
-  const devanagariCount = (trimmed.match(/[\u0900-\u097F]/g) || []).length;
-  return latinCount >= 2 && latinCount > devanagariCount;
+  const nonLatinIndicCount = (trimmed.match(/[\u0900-\u0D7F\u0600-\u06FF]/g) || []).length;
+  return latinCount >= 2 && latinCount > nonLatinIndicCount;
 }
 
 function isValidTargetOrPivotText(
@@ -88,25 +143,53 @@ function isValidTargetText(
   sourceLang?: SourceLangCode
 ): text is string {
   if (!text) return false;
-  const trimmed = text.trim();
+  const trimmed = decodeHtmlEntities(text);
   if (!trimmed || isBadTranslationString(trimmed)) return false;
   if (!matchesLanguageScript(trimmed, targetLang)) return false;
+  if (hasForeignIndicMix(trimmed, targetLang)) return false;
   if (sourceText) {
     const srcNorm = normalizeComparisonText(sourceText);
     const trNorm = normalizeComparisonText(trimmed);
     const isDiffLang = Boolean(sourceLang && (sourceLang as string) !== (targetLang as string));
     const wordCount = srcNorm ? srcNorm.split(/\s+/).length : 0;
-    // Reject untranslated verbatim echoes for Latin targets (3+ words) or cross-language pairs (2+ words, e.g. sa -> hi)
-    if (
-      srcNorm &&
-      srcNorm === trNorm &&
-      ((isDiffLang && wordCount >= 2) ||
-        (getTargetLanguage(targetLang).isLatinScript && wordCount >= 3))
-    ) {
+    // Reject untranslated verbatim echoes for cross-language pairs (2+ words, e.g. sa -> hi)
+    if (srcNorm && srcNorm === trNorm && isDiffLang && wordCount >= 2) {
       return false;
     }
   }
   return true;
+}
+
+/** Rejects MyMemory sentence translations that clearly dropped half the clause. */
+function isSuspiciouslyTruncated(sourceText: string, translatedText: string): boolean {
+  const srcWords = sourceText.trim().split(/\s+/).filter(Boolean).length;
+  const trWords = translatedText.trim().split(/\s+/).filter(Boolean).length;
+  if (srcWords >= 6 && trWords <= Math.max(2, Math.floor(srcWords * 0.35))) {
+    return true;
+  }
+  if (sourceText.length >= 28 && translatedText.length < sourceText.length * 0.32) {
+    return true;
+  }
+  return false;
+}
+
+/** Strips the leading wrapper label returned by MyMemory for `word: X` / `Meaning: X` queries. */
+function stripWordWrapperPrefix(raw: string): string {
+  let clean = decodeHtmlEntities(raw).replace(/^["""'']+|["""'']+$/g, '').trim();
+  const colonIdx = clean.search(/[:：]/);
+  if (colonIdx > 0 && colonIdx <= 18) {
+    const after = clean.slice(colonIdx + 1).trim();
+    if (after) clean = after;
+  } else {
+    clean = clean.replace(
+      /^(?:word|meaning|शब्द|अर्थ|उत्तर|ଉତ୍ତର|ଶବ୍ଦ|ଅର୍ଥ)[ःଃ]\s+/i,
+      ''
+    );
+  }
+  return clean
+    .replace(/^["""'']+|["""'']+$/g, '')
+    .replace(/[।.!,;:]+$/g, '')
+    .trim();
 }
 
 function getSentCache(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): Map<string, string> {
@@ -231,6 +314,20 @@ async function fetchWithTimeout(
   }
 }
 
+function isGtxBlockedResponse(res: Response): boolean {
+  const contentType = res.headers?.get?.('content-type') || '';
+  if (
+    res.status === 429 ||
+    res.status === 403 ||
+    (res.url && res.url.includes('/sorry')) ||
+    contentType.includes('text/html')
+  ) {
+    gtxCooldownUntil = Date.now() + 60_000;
+    return true;
+  }
+  return false;
+}
+
 async function fetchGtxTranslation(
   text: string,
   targetLang: TargetLangCode | 'en',
@@ -243,16 +340,7 @@ async function fetchGtxTranslation(
       sourceLang
     )}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(text)}`;
     const res = await fetchWithTimeout(url, 3200, externalSignal);
-    const contentType = res.headers?.get?.('content-type') || '';
-    if (
-      res.status === 429 ||
-      res.status === 403 ||
-      (res.url && res.url.includes('/sorry')) ||
-      contentType.includes('text/html')
-    ) {
-      gtxCooldownUntil = Date.now() + 60_000;
-      return null;
-    }
+    if (isGtxBlockedResponse(res)) return null;
     if (!res.ok) return null;
     const data = await res.json();
     if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
@@ -262,7 +350,7 @@ async function fetchGtxTranslation(
       )
       .join('')
       .trim();
-    return combined || null;
+    return combined ? decodeHtmlEntities(combined, true) : null;
   } catch {
     return null;
   }
@@ -289,10 +377,7 @@ export async function fetchWordRomanizationOnline(
       sourceLang
     )}&tl=en&dt=rm&q=${encodeURIComponent(clean)}`;
     const res = await fetchWithTimeout(url, 3000, externalSignal);
-    if (res.status === 429 || res.status === 403) {
-      gtxCooldownUntil = Date.now() + 60_000;
-      return null;
-    }
+    if (isGtxBlockedResponse(res)) return null;
     if (!res.ok) return null;
     const data = await res.json();
     const row = Array.isArray(data?.[0]) ? data[0][0] : null;
@@ -320,6 +405,7 @@ async function fetchMyMemoryTranslation(
 ): Promise<string | null> {
   const clean = normalizeSentenceKey(text);
   if (!clean) return null;
+  if (Date.now() < myMemoryCooldownUntil) return null;
 
   // MyMemory enforces a ~500 char query limit; split long text at natural boundaries
   if (clean.length > 440) {
@@ -353,6 +439,11 @@ async function fetchMyMemoryTranslation(
     try {
       const res = await fetchWithTimeout(url, 7500, externalSignal);
       if (res.status === 429 || res.status === 403) {
+        const bodyText = await res.text().catch(() => '');
+        if (/YOU USED ALL AVAILABLE|QUOTA|DAILY|24 HOURS/i.test(bodyText)) {
+          myMemoryCooldownUntil = Date.now() + 5 * 60_000;
+          return null;
+        }
         if (attempt === 0) {
           await new Promise((r) => setTimeout(r, 450));
           continue;
@@ -368,15 +459,26 @@ async function fetchMyMemoryTranslation(
       }
       const data = (await res.json()) as {
         responseStatus?: number | string;
+        quotaFinished?: boolean | null;
         responseData?: { translatedText?: string };
         matches?: Array<{
           translation?: string;
           match?: number | string;
           segment?: string;
+          'created-by'?: string;
         }>;
       };
+      if (data?.quotaFinished === true) {
+        myMemoryCooldownUntil = Date.now() + 5 * 60_000;
+        return null;
+      }
       const status = Number(data?.responseStatus);
       if (status && status !== 200) {
+        const msg = String(data?.responseData?.translatedText || '');
+        if (/YOU USED ALL AVAILABLE|QUOTA|DAILY|24 HOURS/i.test(msg)) {
+          myMemoryCooldownUntil = Date.now() + 5 * 60_000;
+          return null;
+        }
         if (status === 429 && attempt === 0) {
           await new Promise((r) => setTimeout(r, 450));
           continue;
@@ -384,22 +486,38 @@ async function fetchMyMemoryTranslation(
         return null;
       }
       const isSingleWord = !/\s/.test(clean);
-      const primary = data?.responseData?.translatedText?.trim();
-
-      if (isSingleWord && Array.isArray(data?.matches) && data.matches.length > 0) {
-        const cleanLower = clean.toLowerCase();
-        const validExact = data.matches
-          .map((m) => ({
-            text: (m?.translation || '').replace(/[।.]+$/g, '').trim(),
+      const rawPrimary = decodeHtmlEntities(data?.responseData?.translatedText || '');
+      const matches = Array.isArray(data?.matches)
+        ? data.matches.map((m) => ({
+            text: decodeHtmlEntities(m?.translation || ''),
             score: Number(m?.match) || 0,
-            seg: (m?.segment || '').trim().toLowerCase(),
+            seg: decodeHtmlEntities(m?.segment || '').toLowerCase(),
+            isMt: m?.['created-by'] === 'MT!',
           }))
+        : [];
+
+      // 1. Strongly prefer MyMemory neural MT! entries (avoids crowdsourced spam in MateCat/Public Web)
+      const validMt = matches
+        .filter((c) => c.isMt && isValidTargetOrPivotText(c.text, targetLang, clean, sourceLang))
+        .filter((c) => !isSingleWord || (c.text.split(/\s+/).length <= 3 && c.text.length <= 40))
+        .sort((a, b) => b.score - a.score);
+      if (validMt.length > 0) {
+        const picked = validMt[0].text;
+        return isSingleWord ? picked.replace(/[।.]+$/g, '').trim() : picked;
+      }
+
+      // 2. For single words when no MT! entry exists, prefer consensus short exact-segment matches
+      if (isSingleWord && matches.length > 0) {
+        const cleanLower = clean.toLowerCase();
+        const validExact = matches
+          .map((c) => ({ ...c, text: c.text.replace(/[।.]+$/g, '').trim() }))
           .filter(
             (c) =>
               c.seg === cleanLower &&
               c.score >= 0.9 &&
               isValidTargetOrPivotText(c.text, targetLang, clean, sourceLang) &&
-              c.text.split(/\s+/).length <= 2
+              c.text.split(/\s+/).length <= 2 &&
+              c.text.length <= 36
           );
         if (validExact.length > 0) {
           const counts = new Map<string, number>();
@@ -422,24 +540,23 @@ async function fetchMyMemoryTranslation(
         }
       }
 
-      if (isValidTargetOrPivotText(primary, targetLang, clean, sourceLang)) {
-        return primary;
+      // 3. Primary translatedText (when clean and appropriately sized)
+      if (
+        isValidTargetOrPivotText(rawPrimary, targetLang, clean, sourceLang) &&
+        (!isSingleWord || (rawPrimary.split(/\s+/).length <= 3 && rawPrimary.length <= 40))
+      ) {
+        return isSingleWord ? rawPrimary.replace(/[।.]+$/g, '').trim() : rawPrimary;
       }
-      // Fallback: inspect data.matches[] for a clean native-script translation
-      // (MyMemory sometimes puts Latin transliteration or wrong entries as translatedText)
-      if (Array.isArray(data?.matches) && data.matches.length > 0) {
-        const candidates = data.matches
-          .map((m) => ({
-            text: (m?.translation || '').trim(),
-            score: Number(m?.match) || 0,
-            segLen: (m?.segment || '').trim().length,
-          }))
+
+      // 4. Fallback: highest-scoring clean candidate from data.matches[]
+      if (matches.length > 0) {
+        const candidates = matches
           .filter((c) => isValidTargetOrPivotText(c.text, targetLang, clean, sourceLang))
-          .filter((c) => !isSingleWord || c.text.split(/\s+/).length <= 3)
+          .filter((c) => !isSingleWord || (c.text.split(/\s+/).length <= 3 && c.text.length <= 40))
           .sort((a, b) => {
             if (isSingleWord) {
-              const aExact = a.segLen > 0 && Math.abs(a.segLen - clean.length) <= 2 ? 1 : 0;
-              const bExact = b.segLen > 0 && Math.abs(b.segLen - clean.length) <= 2 ? 1 : 0;
+              const aExact = a.seg.length > 0 && Math.abs(a.seg.length - clean.length) <= 2 ? 1 : 0;
+              const bExact = b.seg.length > 0 && Math.abs(b.seg.length - clean.length) <= 2 ? 1 : 0;
               if (aExact !== bExact) return bExact - aExact;
               if (b.score !== a.score) return b.score - a.score;
               return a.text.length - b.text.length;
@@ -447,7 +564,8 @@ async function fetchMyMemoryTranslation(
             return b.score - a.score;
           });
         if (candidates.length > 0) {
-          return candidates[0].text;
+          const picked = candidates[0].text;
+          return isSingleWord ? picked.replace(/[।.]+$/g, '').trim() : picked;
         }
       }
       return null;
@@ -457,6 +575,48 @@ async function fetchMyMemoryTranslation(
         continue;
       }
       return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Forces MyMemory to invoke its clean neural MT! engine for single words instead of returning
+ * polluted crowdsourced single-word entries (e.g. "zodiac symbol for Pices", "chittappa", sentences).
+ */
+async function fetchMyMemoryWordMeaning(
+  word: string,
+  targetLang: TargetLangCode,
+  externalSignal?: AbortSignal,
+  sourceLang: SourceLangCode = 'en'
+): Promise<string | null> {
+  const clean = normalizeSentenceKey(word);
+  if (!clean) return null;
+  const queryWord = sourceLang === 'en' ? clean.toLowerCase() : clean;
+  const wrapped = sourceLang === 'en' ? `word: ${queryWord}` : `Meaning: ${queryWord}`;
+  const rawWrapped = await fetchMyMemoryTranslation(wrapped, targetLang, externalSignal, sourceLang);
+  if (rawWrapped) {
+    const stripped = stripWordWrapperPrefix(rawWrapped);
+    if (
+      stripped &&
+      stripped.split(/\s+/).length <= 3 &&
+      stripped.length <= 36 &&
+      isValidTargetText(stripped, targetLang, clean, sourceLang)
+    ) {
+      return stripped;
+    }
+  }
+  if (externalSignal?.aborted) return null;
+  const plain = await fetchMyMemoryTranslation(clean, targetLang, externalSignal, sourceLang);
+  if (plain) {
+    const cleaned = plain.replace(/[।.]+$/g, '').trim();
+    if (
+      cleaned &&
+      cleaned.split(/\s+/).length <= 3 &&
+      cleaned.length <= 36 &&
+      isValidTargetText(cleaned, targetLang, clean, sourceLang)
+    ) {
+      return cleaned;
     }
   }
   return null;
@@ -485,54 +645,63 @@ async function fetchDirectTranslationReliable(
   return null;
 }
 
-async function fetchSanskritToEnglishPivot(
+async function fetchSourceToEnglishPivot(
   text: string,
+  sourceLang: SourceLangCode,
   externalSignal?: AbortSignal
 ): Promise<string | null> {
   const clean = normalizeSentenceKey(text);
   if (!clean) return null;
 
-  const gtx = await fetchGtxTranslation(clean, 'en', externalSignal, 'sa');
+  const gtx = await fetchGtxTranslation(clean, 'en', externalSignal, sourceLang);
   if (isValidEnglishPivotText(gtx)) {
     return gtx.trim();
   }
   if (externalSignal?.aborted) return null;
 
-  const mm = await fetchMyMemoryTranslation(clean, 'en', externalSignal, 'sa');
+  const mm = await fetchMyMemoryTranslation(clean, 'en', externalSignal, sourceLang);
   if (isValidEnglishPivotText(mm)) {
     return mm.trim();
   }
   return null;
 }
 
-async function fetchSanskritPivotTranslation(
+async function fetchPivotViaEnglish(
   text: string,
+  sourceLang: SourceLangCode,
   targetLang: TargetLangCode,
   externalSignal?: AbortSignal,
   singleWord = false
 ): Promise<string | null> {
   const clean = normalizeSentenceKey(text);
-  if (!clean || targetLang === 'sa') return null;
+  if (!clean || sourceLang === 'en' || (sourceLang as string) === (targetLang as string)) {
+    return null;
+  }
 
-  const enPivot = await fetchSanskritToEnglishPivot(clean, externalSignal);
+  const enPivot = await fetchSourceToEnglishPivot(clean, sourceLang, externalSignal);
   if (!enPivot || externalSignal?.aborted) return null;
-  const cleanEn = singleWord ? enPivot.replace(/[।.,!?;:]+$/g, '').trim() : enPivot.trim();
+  const cleanEn = singleWord
+    ? stripWordWrapperPrefix(enPivot).toLowerCase()
+    : enPivot.trim();
   if (!cleanEn) return null;
 
   if (singleWord) {
     const wordTr = await fetchWordDictionaryMeaning(cleanEn, targetLang, externalSignal, 'en');
-    if (isValidTargetText(wordTr, targetLang, clean, 'sa')) {
+    if (isValidTargetText(wordTr, targetLang, clean, sourceLang)) {
       return wordTr.trim();
     }
     return null;
   }
 
   const finalTr = await fetchDirectTranslationReliable(cleanEn, targetLang, externalSignal, 'en');
-  if (isValidTargetText(finalTr, targetLang, clean, 'sa')) {
+  if (isValidTargetText(finalTr, targetLang, clean, sourceLang)) {
     return finalTr.trim();
   }
   return null;
 }
+
+// MyMemory direct pairs for these source languages frequently drop clauses or return poor literal Hindi.
+const MYMEMORY_PIVOT_SOURCES = new Set<SourceLangCode>(['sa', 'as', 'or', 'kn']);
 
 async function fetchSingleTranslationReliable(
   text: string,
@@ -544,15 +713,44 @@ async function fetchSingleTranslationReliable(
   if (!clean) return null;
   if ((sourceLang as string) === (targetLang as string)) return clean;
 
-  // Direct sa -> hi on public translators frequently echoes Sanskrit or gives poor literal output.
-  // Pivoting sa -> en -> targetLang yields much more accurate natural meanings.
+  // Direct sa -> target on public translators frequently echoes Sanskrit or gives poor literal output.
   if (sourceLang === 'sa') {
-    const pivoted = await fetchSanskritPivotTranslation(clean, targetLang, externalSignal, false);
+    const pivoted = await fetchPivotViaEnglish(clean, 'sa', targetLang, externalSignal, false);
+    if (pivoted) return pivoted;
+    if (externalSignal?.aborted) return null;
+    return fetchDirectTranslationReliable(clean, targetLang, externalSignal, sourceLang);
+  }
+
+  // Try fast Google GTX direct first when not in cooldown
+  const gtx = await fetchGtxTranslation(clean, targetLang, externalSignal, sourceLang);
+  if (isValidTargetText(gtx, targetLang, clean, sourceLang)) {
+    return gtx.trim();
+  }
+  if (externalSignal?.aborted) return null;
+
+  // For known weak cross-Indian pairs on MyMemory (as/or/kn -> Indian), pivot via English first
+  const isCrossIndian = sourceLang !== 'en';
+  if (isCrossIndian && MYMEMORY_PIVOT_SOURCES.has(sourceLang)) {
+    const pivoted = await fetchPivotViaEnglish(clean, sourceLang, targetLang, externalSignal, false);
     if (pivoted) return pivoted;
     if (externalSignal?.aborted) return null;
   }
 
-  return fetchDirectTranslationReliable(clean, targetLang, externalSignal, sourceLang);
+  // Try MyMemory direct
+  const mm = await fetchMyMemoryTranslation(clean, targetLang, externalSignal, sourceLang);
+  const mmValid = isValidTargetText(mm, targetLang, clean, sourceLang);
+  if (mmValid && (!isCrossIndian || !isSuspiciouslyTruncated(clean, mm))) {
+    return mm.trim();
+  }
+  if (externalSignal?.aborted) return null;
+
+  // If cross-Indian MyMemory direct failed or dropped clauses, rescue via English pivot
+  if (isCrossIndian && !MYMEMORY_PIVOT_SOURCES.has(sourceLang)) {
+    const pivoted = await fetchPivotViaEnglish(clean, sourceLang, targetLang, externalSignal, false);
+    if (pivoted) return pivoted;
+  }
+
+  return mmValid ? mm.trim() : null;
 }
 
 async function fetchWordDictionaryMeaning(
@@ -563,7 +761,7 @@ async function fetchWordDictionaryMeaning(
 ): Promise<string | null> {
   if ((sourceLang as string) === (targetLang as string)) return word;
   if (sourceLang === 'sa') {
-    const pivoted = await fetchSanskritPivotTranslation(word, targetLang, externalSignal, true);
+    const pivoted = await fetchPivotViaEnglish(word, 'sa', targetLang, externalSignal, true);
     if (pivoted) return pivoted;
     if (externalSignal?.aborted) return null;
   }
@@ -573,21 +771,21 @@ async function fetchWordDictionaryMeaning(
         sourceLang
       )}&tl=${encodeURIComponent(targetLang)}&dt=t&dt=bd&q=${encodeURIComponent(word)}`;
       const res = await fetchWithTimeout(url, 3200, externalSignal);
-      if (res.status === 429 || res.status === 403) {
-        gtxCooldownUntil = Date.now() + 60_000;
+      if (isGtxBlockedResponse(res)) {
+        // Cooldown set; fall through immediately to MyMemory wrapped MT lookup
       } else if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) {
           const candidates: string[] = [];
           if (Array.isArray(data[0])) {
-            const primary = data[0]
-              .map((chunk: unknown) =>
-                Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''
-              )
-              .join('')
-              .replace(/\s+/g, ' ')
-              .trim();
-            if (isValidTargetText(primary, targetLang)) {
+            const primary = decodeHtmlEntities(
+              data[0]
+                .map((chunk: unknown) =>
+                  Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''
+                )
+                .join('')
+            );
+            if (isValidTargetText(primary, targetLang, word, sourceLang)) {
               candidates.push(primary);
             }
           }
@@ -596,8 +794,11 @@ async function fetchWordDictionaryMeaning(
               if (!Array.isArray(group) || !Array.isArray(group[1])) continue;
               for (const term of group[1]) {
                 if (typeof term !== 'string') continue;
-                const cleanTerm = term.replace(/\s+/g, ' ').trim();
-                if (isValidTargetText(cleanTerm, targetLang) && !candidates.includes(cleanTerm)) {
+                const cleanTerm = decodeHtmlEntities(term);
+                if (
+                  isValidTargetText(cleanTerm, targetLang, word, sourceLang) &&
+                  !candidates.includes(cleanTerm)
+                ) {
                   candidates.push(cleanTerm);
                   if (candidates.length >= 3) break;
                 }
@@ -621,12 +822,8 @@ async function fetchWordDictionaryMeaning(
 
   if (externalSignal?.aborted) return null;
 
-  // Fallback: MyMemory API for single word lookup
-  const mm = await fetchMyMemoryTranslation(word, targetLang, externalSignal, sourceLang);
-  if (isValidTargetText(mm, targetLang)) {
-    return mm.replace(/[।.]+$/g, '').trim();
-  }
-  return null;
+  // Fallback: MyMemory wrapped MT lookup for clean single-word meaning
+  return fetchMyMemoryWordMeaning(word, targetLang, externalSignal, sourceLang);
 }
 
 /**
@@ -645,7 +842,7 @@ export async function translateWordOnline(
 
   const cache = getWordCache(targetLang, sourceLang);
   const cached = cache.get(clean);
-  if (cached && isValidTargetText(cached, targetLang)) return cached;
+  if (cached && isValidTargetText(cached, targetLang, clean, sourceLang)) return cached;
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return null;
@@ -653,7 +850,7 @@ export async function translateWordOnline(
 
   try {
     const meaning = await fetchWordDictionaryMeaning(clean, targetLang, externalSignal, sourceLang);
-    if (isValidTargetText(meaning, targetLang)) {
+    if (isValidTargetText(meaning, targetLang, clean, sourceLang)) {
       cache.set(clean, meaning.trim());
       saveWordCache(targetLang, sourceLang);
       return meaning.trim();
@@ -687,7 +884,7 @@ export async function translateWordsOnline(
       continue;
     }
     const cached = cache.get(clean);
-    if (cached && isValidTargetText(cached, targetLang)) {
+    if (cached && isValidTargetText(cached, targetLang, clean, sourceLang)) {
       result[clean] = cached;
     } else if (!missing.includes(clean)) {
       missing.push(clean);
@@ -718,12 +915,12 @@ export async function translateWordsOnline(
         if (translatedBlock) {
           const lines = translatedBlock
             .split(/\n+/)
-            .map((l) => l.trim())
+            .map((l) => decodeHtmlEntities(l))
             .filter(Boolean);
           if (lines.length === batch.length) {
             batch.forEach((src, idx) => {
               const tr = lines[idx];
-              if (isValidTargetText(tr, targetLang)) {
+              if (isValidTargetText(tr, targetLang, src, sourceLang)) {
                 cache.set(src, tr);
                 result[src] = tr;
               } else {
@@ -752,7 +949,7 @@ export async function translateWordsOnline(
         }))
       );
       for (const { src, meaning } of settled) {
-        if (isValidTargetText(meaning, targetLang)) {
+        if (isValidTargetText(meaning, targetLang, src, sourceLang)) {
           cache.set(src, meaning.trim());
           result[src] = meaning.trim();
         }
@@ -768,8 +965,8 @@ export async function translateWordsOnline(
 }
 
 /**
- * Translates an array of sentences from sourceLang (English, Sanskrit, or any of 15 World languages)
- * to the selected targetLang (14 Indian including Sanskrit + 15 World languages).
+ * Translates an array of sentences from sourceLang (English + 14 Indian languages)
+ * to the selected targetLang (14 Indian languages).
  */
 export async function translateSentencesOnline(
   sentences: string[],

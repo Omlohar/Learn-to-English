@@ -1008,26 +1008,20 @@ const TESSDATA_CACHE_NAME = 'padhoguide-tessdata-v1';
 
 const KNOWN_FAST_PACK_BYTES: Record<string, number> = {
   osd: 4320130,
-  chi_sim: 1730011,
-  chi_tra: 1667198,
-  jpn: 1535471,
-  kor: 1114590,
-  ara: 725639,
-  fas: 311750,
-  rus: 1622027,
-  tha: 904637,
-  spa: 1137561,
-  fra: 609363,
-  deu: 854318,
-  por: 1009185,
-  ita: 1287268,
-  tur: 2031682,
-  ind: 611736,
-  vie: 422253,
   san: 5714903,
   hin: 922758,
   mar: 1013450,
   nep: 536654,
+  guj: 744232,
+  ben: 551932,
+  asm: 1479972,
+  pan: 337475,
+  ori: 1071298,
+  tam: 1348402,
+  tel: 1259167,
+  kan: 1925512,
+  mal: 2193284,
+  urd: 1034754,
 };
 
 function formatMB(bytes: number): string {
@@ -1047,12 +1041,27 @@ function mapOsdScriptToFamily(scriptName: string): import('./languages').ScriptF
   if (s.includes('kannada')) return 'kannada';
   if (s.includes('malayalam')) return 'malayalam';
   if (s.includes('arabic')) return 'arabic';
-  if (s.includes('cyrillic')) return 'cyrillic';
-  if (s.includes('japanese') || s.includes('hiragana') || s.includes('katakana')) return 'japanese';
-  if (s.includes('han') || s.includes('chinese')) return 'han';
-  if (s.includes('hangul') || s.includes('korean')) return 'korean';
-  if (s.includes('thai')) return 'thai';
   if (s.includes('latin')) return 'latin';
+  return null;
+}
+
+function getUnsupportedOsdScriptLabel(scriptName: string): string | null {
+  const s = (scriptName || '').toLowerCase().trim();
+  if (s.includes('han') || s.includes('chinese')) return 'चीनी (Chinese)';
+  if (s.includes('japanese') || s.includes('hiragana') || s.includes('katakana')) return 'जापानी (Japanese)';
+  if (s.includes('hangul') || s.includes('korean')) return 'कोरियाई (Korean)';
+  if (s.includes('thai')) return 'थाई (Thai)';
+  if (s.includes('cyrillic')) return 'रूसी / सिरिलिक (Cyrillic)';
+  if (s.includes('greek')) return 'ग्रीक (Greek)';
+  if (s.includes('hebrew')) return 'हिब्रू (Hebrew)';
+  if (s.includes('armenian')) return 'आर्मेनियाई (Armenian)';
+  if (s.includes('georgian')) return 'जॉर्जियाई (Georgian)';
+  if (s.includes('ethiopic')) return 'अम्हारिक (Ethiopic)';
+  if (s.includes('myanmar')) return 'बर्मी (Myanmar)';
+  if (s.includes('khmer')) return 'खमेर (Khmer)';
+  if (s.includes('lao')) return 'लाओ (Lao)';
+  if (s.includes('sinhala')) return 'सिंहली (Sinhala)';
+  if (s.includes('tibetan')) return 'तिब्बती (Tibetan)';
   return null;
 }
 
@@ -1397,17 +1406,7 @@ function defaultLangForScript(
     case 'malayalam':
       return 'ml';
     case 'arabic':
-      return 'ar';
-    case 'cyrillic':
-      return 'ru';
-    case 'japanese':
-      return 'ja';
-    case 'han':
-      return 'zh-CN';
-    case 'korean':
-      return 'ko';
-    case 'thai':
-      return 'th';
+      return 'ur';
     default:
       return 'en';
   }
@@ -1577,15 +1576,17 @@ export async function runSmartMultilingualOCR(
     }
   }
 
-  // AUTO-DETECT mode: Step 1 -> fast legacy OSD script detection (uses small 1000px image!)
+  // AUTO-DETECT mode: Step 1 -> fast legacy OSD script detection (1400px preserves small book text!)
   let detectedFamily: import('./languages').ScriptFamily | null = null;
+  let osdScriptConfidence = 0;
+  let unsupportedOsdLabel: string | null = null;
   let osdErrorMsg = '';
   try {
     const osdImage = await preprocessImageForOCR(imageSrc, {
       rotationDeg,
       mode: activeMode,
       crop,
-      maxEdge: 1000,
+      maxEdge: 1400,
     });
     throwIfAborted(signal);
     const { worker: osdWorker, cleanup: osdCleanup } = await createRemoteLangWorker('osd', {
@@ -1613,7 +1614,12 @@ export async function runSmartMultilingualOCR(
       const osdRes = await Promise.race([detectPromise, detectTimeout]);
       throwIfAborted(signal);
       if (osdRes?.data?.script) {
-        detectedFamily = mapOsdScriptToFamily(osdRes.data.script);
+        const rawScript = String(osdRes.data.script);
+        osdScriptConfidence = Number(osdRes.data.script_confidence || 0);
+        detectedFamily = mapOsdScriptToFamily(rawScript);
+        if (!detectedFamily) {
+          unsupportedOsdLabel = getUnsupportedOsdScriptLabel(rawScript);
+        }
       }
     } finally {
       if (detectTimer !== null && typeof window !== 'undefined') {
@@ -1630,13 +1636,28 @@ export async function runSmartMultilingualOCR(
     detectedFamily = null;
   }
 
-  // Step 2 -> If OSD confidently detected a non-Latin script (Han/Chinese, Devanagari, Arabic, Cyrillic, Japanese, Korean, Thai)
+  // Short-circuit immediately when OSD confidently identifies an unsupported world script
+  // (avoids wasting seconds running offline English OCR and generating garbage Latin output)
+  if (!detectedFamily && unsupportedOsdLabel && osdScriptConfidence >= 0.8) {
+    onProgress?.(100, 'लिपि पहचानी गई');
+    return {
+      text: '',
+      confidence: 0,
+      dictRatio: 0,
+      usedMode: activeMode,
+      detectedLang: 'en',
+      detectionConfidence: 'low',
+      offlineFallbackUsed: true,
+      needsManualLangChoice: true,
+      noticeHi: `यह फ़ोटो ${unsupportedOsdLabel} लिपि की पहचानी गई है। अभी ऐप में केवल इंग्लिश और 14 भारतीय भाषाएँ उपलब्ध हैं।`,
+    };
+  }
+
+  // Step 2 -> If OSD confidently detected a supported Indian script (Devanagari, Bengali, Urdu, Tamil, etc.)
   if (detectedFamily && detectedFamily !== 'latin') {
     const tessLang = getTesseractLangForScript(detectedFamily);
     const fallbackLang = defaultLangForScript(detectedFamily);
     const packLabels: Record<string, string> = {
-      han: 'चीनी OCR पैक',
-      japanese: 'जापानी OCR पैक',
       devanagari: 'देवनागरी OCR पैक',
       bengali: 'बांग्ला OCR पैक',
       gurmukhi: 'पंजाबी OCR पैक',
@@ -1646,10 +1667,7 @@ export async function runSmartMultilingualOCR(
       telugu: 'तेलुगु OCR पैक',
       kannada: 'कन्नड़ OCR पैक',
       malayalam: 'मलयालम OCR पैक',
-      korean: 'कोरियाई OCR पैक',
-      thai: 'थाई OCR पैक',
-      cyrillic: 'रूसी OCR पैक',
-      arabic: 'अरबी / उर्दू OCR पैक',
+      arabic: 'उर्दू OCR पैक',
     };
     const packLabel = packLabels[detectedFamily] || 'OCR पैक';
 
@@ -1704,24 +1722,93 @@ export async function runSmartMultilingualOCR(
         let finalLang: import('./languages').SourceLangCode = localDet.lang || fallbackLang;
         let onlineConfirmed = false;
 
-        // If Chinese pack spotted Japanese Kana, auto-label as Japanese
-        const kanaHits = (cleaned.match(/[\u3040-\u30FF]/g) || []).length;
-        if (detectedFamily === 'han' && kanaHits >= 1) {
-          finalLang = 'ja';
-          onlineConfirmed = true;
-        } else if (
+        if (
           isOnlineNow &&
           localDet.confidence !== 'high' &&
-          (detectedFamily === 'arabic' ||
-            detectedFamily === 'devanagari' ||
-            detectedFamily === 'bengali' ||
-            detectedFamily === 'han')
+          (detectedFamily === 'devanagari' || detectedFamily === 'bengali')
         ) {
-          // Confirm Arabic/Persian/Urdu, Devanagari (hi/mr/ne/sa), Bengali/Assamese, and Han (zh-CN/zh-TW/ja)
+          // Confirm Devanagari (hi/mr/ne/sa) or Bengali/Assamese
           const onlineDet = await detectLanguageOnline(cleaned, signal);
           if (onlineDet && isScriptCompatibleWithLang(cleaned, onlineDet)) {
             finalLang = onlineDet;
             onlineConfirmed = true;
+          }
+        }
+
+        // Native-pack refinement for shared Indian scripts (Devanagari hi->mr/ne/sa, Bengali bn->as)
+        const refinedTessLang = getSourceLanguage(finalLang).tesseractLang;
+        const shouldRefineNative =
+          isOnlineNow &&
+          refinedTessLang !== tessLang &&
+          finalLang !== fallbackLang &&
+          (localDet.confidence === 'high' || onlineConfirmed) &&
+          (conf < 88 ||
+            (finalLang === 'mr' && cleaned.includes('ळ')) ||
+            (finalLang === 'as' && /[ৰৱ]/.test(cleaned)));
+
+        if (shouldRefineNative) {
+          signal?.removeEventListener('abort', onAbort);
+          if (cleanupFn) {
+            await cleanupFn();
+            cleanupFn = null;
+          }
+          const nativeInfo = getSourceLanguage(finalLang);
+          let nativeCleanup: (() => Promise<void>) | null = null;
+          const onNativeAbort = () => {
+            if (nativeCleanup) void nativeCleanup();
+          };
+          signal?.addEventListener('abort', onNativeAbort, { once: true });
+          try {
+            reportProgress(88, `${nativeInfo.labelHi} पैक से साफ़ पढ़ाई...`);
+            const { worker: nativeWorker, cleanup: nClean } = await createRemoteLangWorker(
+              refinedTessLang,
+              {
+                oem: OEM.LSTM_ONLY,
+                legacyCore: false,
+                progressLabel: `${nativeInfo.labelHi} OCR पैक`,
+                progressStart: 88,
+                progressEnd: 94,
+                recognizeBasePct: 94,
+                onProgress: reportProgress,
+                signal,
+              }
+            );
+            nativeCleanup = nClean;
+            await nativeWorker.setParameters({
+              tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
+              user_defined_dpi: '300',
+            });
+            const refinedImg =
+              usedMode === activeMode
+                ? processed
+                : await preprocessImageForOCR(imageSrc, {
+                    rotationDeg,
+                    mode: usedMode,
+                    crop,
+                  });
+            throwIfAborted(signal);
+            const refinedOcr = await nativeWorker.recognize(refinedImg);
+            throwIfAborted(signal);
+            const refinedCleaned = cleanMultilingualOCRText(refinedOcr.data.text || '');
+            const refinedConf = Math.round(refinedOcr.data.confidence || 0);
+            if (
+              refinedCleaned.length >= Math.max(2, Math.floor(cleaned.length * 0.7)) &&
+              refinedConf >= conf - 2
+            ) {
+              cleaned = refinedCleaned;
+              conf = refinedConf;
+            }
+          } catch (refineErr) {
+            if (isOCRCancelledError(refineErr) || signal?.aborted) {
+              throw new OCRCancelledError();
+            }
+            // Keep first-pass result cleanly if native refinement pack cannot load
+          } finally {
+            signal?.removeEventListener('abort', onNativeAbort);
+            if (nativeCleanup) {
+              await nativeCleanup();
+              nativeCleanup = null;
+            }
           }
         }
 
@@ -1736,8 +1823,10 @@ export async function runSmartMultilingualOCR(
         };
       } finally {
         signal?.removeEventListener('abort', onAbort);
-        await cleanupFn();
-        cleanupFn = null;
+        if (cleanupFn) {
+          await cleanupFn();
+          cleanupFn = null;
+        }
       }
     } catch (err) {
       if (cleanupFn) await cleanupFn();
@@ -1763,12 +1852,20 @@ export async function runSmartMultilingualOCR(
   throwIfAborted(signal);
 
   const localDet = detectLanguageFromText(enRes.text);
-  // If OSD failed OR English OCR produced obvious non-English gibberish (e.g., Chinese/Sanskrit/Arabic misread as Latin),
-  // NEVER silently pretend it's English — offer instant 1-tap direct language choice!
+  const osdLowConfidenceLatin =
+    detectedFamily === 'latin' && osdScriptConfidence > 0 && osdScriptConfidence < 1.2;
+
+  const confidentUnsupportedOsd =
+    Boolean(unsupportedOsdLabel) &&
+    (osdScriptConfidence >= 0.8 || (enRes.confidence < 65 && enRes.dictRatio < 0.35)) &&
+    !(enRes.confidence >= 78 && enRes.dictRatio >= 0.6);
+
+  // Never silently pretend Gujarati/Punjabi/Odia/foreign/illustrated text is English!
   const looksNonLatinGarbage =
-    (detectedFamily === null &&
+    confidentUnsupportedOsd ||
+    ((detectedFamily === null || osdLowConfidenceLatin) &&
       (enRes.text.trim().length < 6 || (enRes.confidence < 62 && enRes.dictRatio < 0.28))) ||
-    (enRes.text.trim().length >= 2 && enRes.confidence < 50 && enRes.dictRatio < 0.15);
+    (enRes.text.trim().length >= 2 && enRes.confidence < 52 && enRes.dictRatio < 0.22);
 
   if (looksNonLatinGarbage) {
     return {
@@ -1777,70 +1874,18 @@ export async function runSmartMultilingualOCR(
       detectionConfidence: 'low',
       offlineFallbackUsed: true,
       needsManualLangChoice: true,
-      noticeHi: osdErrorMsg
-        ? `ऑटो भाषा पहचान पैक लोड नहीं हो पाया (${osdErrorMsg})। नीचे से भाषा चुनें — बिना इंतज़ार के सीधा तेज़ स्कैन होगा।`
-        : 'भाषा अपने आप साफ़ नहीं पहचानी जा सकी। नीचे से सही भाषा (जैसे चीनी या संस्कृत) चुनकर दोबारा स्कैन करें।',
+      noticeHi: confidentUnsupportedOsd && unsupportedOsdLabel
+        ? `यह फ़ोटो ${unsupportedOsdLabel} लिपि की पहचानी गई है। अभी ऐप में केवल इंग्लिश और 14 भारतीय भाषाएँ उपलब्ध हैं।`
+        : osdErrorMsg
+          ? `ऑटो भाषा पहचान पैक लोड नहीं हो पाया (${osdErrorMsg})। ऊपर से भाषा चुनें — बिना इंतज़ार के सीधा तेज़ स्कैन होगा।`
+          : 'फ़ोटो की लिपि साफ़ पहचान में नहीं आई (गुजराती / पंजाबी / ओडिया और चित्र वाली किताबों में ऊपर से सीधे अपनी भाषा चुनें)।',
     };
-  }
-
-  const onlineDet =
-    isOnlineNow && localDet.confidence !== 'high'
-      ? await detectLanguageOnline(enRes.text, signal)
-      : null;
-  const finalLang =
-    onlineDet && isScriptCompatibleWithLang(enRes.text, onlineDet) ? onlineDet : localDet.lang;
-
-  // If a non-English Latin language with diacritics was detected, refine with its fast native pack
-  if (finalLang !== 'en' && getSourceLanguage(finalLang).scriptFamily === 'latin' && isOnlineNow) {
-    const langInfo = getSourceLanguage(finalLang);
-    let cleanupFn: (() => Promise<void>) | null = null;
-    try {
-      const { worker, cleanup } = await createRemoteLangWorker(langInfo.tesseractLang, {
-        oem: OEM.LSTM_ONLY,
-        legacyCore: false,
-        progressLabel: `${langInfo.labelHi} अक्षर पैक`,
-        progressStart: 70,
-        progressEnd: 85,
-        recognizeBasePct: 86,
-        onProgress,
-        signal,
-      });
-      cleanupFn = cleanup;
-      try {
-        await worker.setParameters({
-          tessedit_pageseg_mode: crop ? PSM.SINGLE_BLOCK : PSM.AUTO,
-          user_defined_dpi: '300',
-        });
-        const refined = await worker.recognize(processed);
-        throwIfAborted(signal);
-        const cleaned = cleanMultilingualOCRText(refined.data.text || '');
-        if (cleaned.length >= Math.max(3, Math.floor(enRes.text.length * 0.6))) {
-          onProgress?.(100, 'पहचान पूरी हुई!');
-          return {
-            text: cleaned,
-            confidence: Math.round(refined.data.confidence || enRes.confidence),
-            dictRatio: 0.85,
-            usedMode: activeMode,
-            detectedLang: finalLang,
-            detectionConfidence: onlineDet ? 'high' : localDet.confidence,
-          };
-        }
-      } finally {
-        await cleanupFn();
-        cleanupFn = null;
-      }
-    } catch (err) {
-      if (cleanupFn) await cleanupFn();
-      if (isOCRCancelledError(err) || signal?.aborted) {
-        throw new OCRCancelledError();
-      }
-    }
   }
 
   onProgress?.(100, 'पहचान पूरी हुई!');
   return {
     ...enRes,
-    detectedLang: finalLang,
-    detectionConfidence: onlineDet ? 'high' : localDet.confidence,
+    detectedLang: 'en',
+    detectionConfidence: enRes.confidence >= 65 ? 'high' : 'medium',
   };
 }

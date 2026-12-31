@@ -240,7 +240,7 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     aboutBtn: 'About',
     aboutTitle: 'About ReadMaster',
     aboutDesc:
-      'Scan book pages, paste text from Google Lens, organize chapters with an index, and listen with instant pronunciation and meaning in Indian and world languages — works offline too.',
+      'Scan book pages, paste text from Google Lens, organize chapters with an index, and listen with instant pronunciation and meaning in English and 14 Indian languages — works offline too.',
     aboutFirmLabel: 'Developed by',
     aboutEmailLabel: 'Email',
     aboutCopyEmail: 'Copy Email',
@@ -445,7 +445,7 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     aboutBtn: 'વિશે',
     aboutTitle: 'ReadMaster વિશે',
     aboutDesc:
-      'પુસ્તકના પાના સ્કેન કરો, Google Lens માંથી લખાણ પેસ્ટ કરો, ઇન્ડેક્સ સાથે પ્રકરણો સાચવો, અને ભારતીય તેમજ વિશ્વ ભાષાઓમાં ઉચ્ચાર અને અર્થ સાથે સાંભળો — ઓફલાઇન પણ ચાલે છે.',
+      'પુસ્તકના પાના સ્કેન કરો, Google Lens માંથી લખાણ પેસ્ટ કરો, ઇન્ડેક્સ સાથે પ્રકરણો સાચવો, અને અંગ્રેજી તેમજ 14 ભારતીય ભાષાઓમાં ઉચ્ચાર અને અર્થ સાથે સાંભળો — ઓફલાઇન પણ ચાલે છે.',
     aboutFirmLabel: 'બનાવનાર ફર્મ',
     aboutEmailLabel: 'ઈમેલ',
     aboutCopyEmail: 'ઈમેલ કોપી કરો',
@@ -650,7 +650,7 @@ export const UI_STRINGS: Record<UiLang, UiStrings> = {
     aboutBtn: 'अबाउट',
     aboutTitle: 'ReadMaster के बारे में',
     aboutDesc:
-      'किताब के पन्ने स्कैन करें, Google Lens से टेक्स्ट पेस्ट करें, इंडेक्स के साथ अध्याय सेव करें, और भारतीय व विश्व भाषाओं में उच्चारण और अर्थ के साथ सुनें — ऑफ़लाइन भी चलता है।',
+      'किताब के पन्ने स्कैन करें, Google Lens से टेक्स्ट पेस्ट करें, इंडेक्स के साथ अध्याय सेव करें, और इंग्लिश व 14 भारतीय भाषाओं में उच्चारण और अर्थ के साथ सुनें — ऑफ़लाइन भी चलता है।',
     aboutFirmLabel: 'बनाने वाली फ़र्म',
     aboutEmailLabel: 'ईमेल',
     aboutCopyEmail: 'ईमेल कॉपी करें',

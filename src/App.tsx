@@ -15,7 +15,6 @@ import {
   SourceLangCode,
   SourceLangSelection,
   TargetLangCode,
-  WORLD_LANGUAGES,
   loadSavedSourceLang,
   saveSourceLang,
 } from './engine/languages';
@@ -128,8 +127,7 @@ export default function App() {
     importBooksList,
   } = useBooksLibrary();
 
-  const primarySourceLangs = SOURCE_LANGUAGES.filter((l) => l.category === 'core');
-  const worldSourceLangs = SOURCE_LANGUAGES.filter((l) => l.category === 'world');
+  const primarySourceLangs = SOURCE_LANGUAGES;
 
   const handleChapterReady = (
     title: string,
@@ -416,15 +414,8 @@ export default function App() {
                     className="h-7 w-full min-w-0 sm:w-auto sm:max-w-[155px] rounded-lg border border-blue-200 bg-blue-50/70 px-1.5 sm:px-2 text-[10px] sm:text-xs font-semibold text-blue-900 focus:border-blue-700 focus:bg-white focus:outline-none"
                   >
                     <option value="auto">{t.autoOptionPrefix}</option>
-                    <optgroup label={`${primarySourceLangs.length}`}>
+                    <optgroup label={uiLang === 'en' ? `English & Indian (${primarySourceLangs.length})` : uiLang === 'gu' ? `અંગ્રેજી અને ભારતીય (${primarySourceLangs.length})` : `इंग्लिश व भारतीय (${primarySourceLangs.length})`}>
                       {primarySourceLangs.map((lang) => (
-                        <option key={lang.code} value={lang.code}>
-                          {uiLang === 'en' ? lang.nativeName : `${lang.labelHi} (${lang.nativeName})`}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label={`${worldSourceLangs.length}`}>
-                      {worldSourceLangs.map((lang) => (
                         <option key={lang.code} value={lang.code}>
                           {uiLang === 'en' ? lang.nativeName : `${lang.labelHi} (${lang.nativeName})`}
                         </option>
@@ -441,19 +432,12 @@ export default function App() {
                     onChange={(e) => setTargetLang(e.target.value as TargetLangCode)}
                     className="h-7 w-full min-w-0 sm:w-auto sm:max-w-[155px] rounded-lg border border-slate-200 bg-slate-50 px-1.5 sm:px-2 text-[10px] sm:text-xs font-semibold text-slate-800 focus:border-blue-700 focus:bg-white focus:outline-none"
                   >
-                    <optgroup label="Indian (14)">
+                    <optgroup label={uiLang === 'en' ? `Indian (${INDIAN_LANGUAGES.length})` : uiLang === 'gu' ? `ભારતીય (${INDIAN_LANGUAGES.length})` : `भारतीय (${INDIAN_LANGUAGES.length})`}>
                       {INDIAN_LANGUAGES.map((lang) => (
                         <option key={lang.code} value={lang.code}>
                           {uiLang === 'en'
                             ? lang.nativeName
                             : `${lang.labelHi}${lang.nativeName !== lang.labelHi ? ` (${lang.nativeName})` : ''}`}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="World (15)">
-                      {WORLD_LANGUAGES.map((lang) => (
-                        <option key={lang.code} value={lang.code}>
-                          {uiLang === 'en' ? lang.nativeName : `${lang.labelHi} (${lang.nativeName})`}
                         </option>
                       ))}
                     </optgroup>

@@ -1788,38 +1788,14 @@ export function translateParagraphToHindi(paragraphText: string, index = 0): Tra
   };
 }
 
-function splitSourceWords(line: string, sourceLang: import('./languages').SourceLangCode): string[] {
+function splitSourceWords(line: string, _sourceLang: import('./languages').SourceLangCode): string[] {
   const trimmed = line.trim();
   if (!trimmed) return [];
-  if (sourceLang === 'zh-CN' || sourceLang === 'zh-TW' || sourceLang === 'ja' || sourceLang === 'th') {
-    try {
-      const Seg = (Intl as unknown as {
-        Segmenter?: new (
-          locale: string,
-          opts: { granularity: 'word' }
-        ) => { segment: (input: string) => Iterable<{ segment: string; isWordLike?: boolean }> };
-      }).Segmenter;
-      if (Seg) {
-        const seg = new Seg(sourceLang, { granularity: 'word' });
-        const parts: string[] = [];
-        for (const item of seg.segment(trimmed)) {
-          const s = item.segment.trim();
-          if (s) parts.push(s);
-        }
-        if (parts.length > 0) return parts;
-      }
-    } catch {
-      // fall through to whitespace/char split
-    }
-    const ws = trimmed.split(/\s+/).filter(Boolean);
-    if (ws.length > 1) return ws;
-    return Array.from(trimmed).filter((ch) => ch.trim().length > 0);
-  }
   return trimmed.split(/\s+/).filter(Boolean);
 }
 
 function splitSourceSentences(cleaned: string): string[] {
-  const matches = cleaned.match(/[^.!?।॥。！？؟]+[.!?।॥。！？؟]+|[^.!?।॥。！？؟]+$/g);
+  const matches = cleaned.match(/[^.!?।॥۔。！？؟]+[.!?।॥۔。！？؟]+|[^.!?।॥۔。！？؟]+$/g);
   return (matches || [cleaned]).map((s) => s.trim()).filter(Boolean);
 }
 

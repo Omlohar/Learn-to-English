@@ -14,25 +14,8 @@ export type IndianLangCode =
   | 'as'
   | 'sa';
 
-export type WorldLangCode =
-  | 'es'
-  | 'fr'
-  | 'de'
-  | 'pt'
-  | 'ru'
-  | 'ar'
-  | 'tr'
-  | 'it'
-  | 'zh-CN'
-  | 'ja'
-  | 'ko'
-  | 'id'
-  | 'vi'
-  | 'th'
-  | 'fa';
-
-export type TargetLangCode = IndianLangCode | WorldLangCode;
-export type SourceLangCode = 'en' | 'zh-TW' | TargetLangCode;
+export type TargetLangCode = IndianLangCode;
+export type SourceLangCode = 'en' | IndianLangCode;
 export type SourceLangSelection = 'auto' | SourceLangCode;
 export type ScriptFamily =
   | 'latin'
@@ -45,16 +28,11 @@ export type ScriptFamily =
   | 'telugu'
   | 'kannada'
   | 'malayalam'
-  | 'arabic'
-  | 'cyrillic'
-  | 'han'
-  | 'japanese'
-  | 'korean'
-  | 'thai';
+  | 'arabic';
 
 export interface TargetLanguageInfo {
   code: TargetLangCode;
-  category: 'india' | 'world';
+  category: 'india';
   labelHi: string;
   nativeName: string;
   ttsLang: string;
@@ -62,8 +40,6 @@ export interface TargetLanguageInfo {
   onlineTtsCode: string | null;
   scriptRegex: RegExp;
   isDevanagari: boolean;
-  /** True when the language itself uses Latin script (Spanish, French, etc.) */
-  isLatinScript?: boolean;
   /** True when "2. कैसे पढ़ें" transliterates into this language's own script */
   translitPronToOwnScript?: boolean;
   rtl: boolean;
@@ -74,7 +50,7 @@ export interface TargetLanguageInfo {
 
 export interface SourceLanguageInfo {
   code: SourceLangCode;
-  category: 'core' | 'world';
+  category: 'core';
   labelHi: string;
   nativeName: string;
   ttsLang: string;
@@ -267,7 +243,7 @@ export const INDIAN_LANGUAGES: TargetLanguageInfo[] = [
     rtl: false,
     voicePattern: /nepali|नेपाली/i,
     testPhrase: 'नमस्ते, यो स्पष्ट नेपाली आवाजको परीक्षण हो।',
-    offlineHintHi: 'Nepali (Nepal)',
+    offlineHintHi: 'Nepali (India / Nepal)',
   },
   {
     code: 'or',
@@ -301,245 +277,7 @@ export const INDIAN_LANGUAGES: TargetLanguageInfo[] = [
   },
 ];
 
-const LATIN_WORLD_REGEX = /[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]/;
-
-export const WORLD_LANGUAGES: TargetLanguageInfo[] = [
-  {
-    code: 'es',
-    category: 'world',
-    labelHi: 'स्पैनिश',
-    nativeName: 'Español',
-    ttsLang: 'es-ES',
-    onlineTtsCode: 'es',
-    scriptRegex: LATIN_WORLD_REGEX,
-    isDevanagari: false,
-    isLatinScript: true,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /spanish|español/i,
-    testPhrase: 'Hola, esta es una prueba de voz clara.',
-    offlineHintHi: 'Spanish (Spain / Mexico)',
-  },
-  {
-    code: 'fr',
-    category: 'world',
-    labelHi: 'फ़्रेंच',
-    nativeName: 'Français',
-    ttsLang: 'fr-FR',
-    onlineTtsCode: 'fr',
-    scriptRegex: LATIN_WORLD_REGEX,
-    isDevanagari: false,
-    isLatinScript: true,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /french|français/i,
-    testPhrase: 'Bonjour, ceci est un test de voix claire.',
-    offlineHintHi: 'French (France)',
-  },
-  {
-    code: 'de',
-    category: 'world',
-    labelHi: 'जर्मन',
-    nativeName: 'Deutsch',
-    ttsLang: 'de-DE',
-    onlineTtsCode: 'de',
-    scriptRegex: LATIN_WORLD_REGEX,
-    isDevanagari: false,
-    isLatinScript: true,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /german|deutsch/i,
-    testPhrase: 'Hallo, dies ist ein klarer Sprachtest.',
-    offlineHintHi: 'German (Germany)',
-  },
-  {
-    code: 'pt',
-    category: 'world',
-    labelHi: 'पुर्तगाली',
-    nativeName: 'Português',
-    ttsLang: 'pt-BR',
-    onlineTtsCode: 'pt',
-    scriptRegex: LATIN_WORLD_REGEX,
-    isDevanagari: false,
-    isLatinScript: true,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /portuguese|português/i,
-    testPhrase: 'Olá, este é um teste de voz clara.',
-    offlineHintHi: 'Portuguese (Brazil)',
-  },
-  {
-    code: 'ru',
-    category: 'world',
-    labelHi: 'रूसी',
-    nativeName: 'Русский',
-    ttsLang: 'ru-RU',
-    onlineTtsCode: 'ru',
-    scriptRegex: /[\u0400-\u04FF]/,
-    isDevanagari: false,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /russian|русский/i,
-    testPhrase: 'Привет, это проверка четкого голоса.',
-    offlineHintHi: 'Russian (Russia)',
-  },
-  {
-    code: 'ar',
-    category: 'world',
-    labelHi: 'अरबी',
-    nativeName: 'العربية',
-    ttsLang: 'ar-SA',
-    onlineTtsCode: 'ar',
-    scriptRegex: /[\u0600-\u06FF]/,
-    isDevanagari: false,
-    translitPronToOwnScript: false,
-    rtl: true,
-    voicePattern: /arabic|العربية/i,
-    testPhrase: 'مرحبا، هذا اختبار صوت واضح.',
-    offlineHintHi: 'Arabic',
-  },
-  {
-    code: 'tr',
-    category: 'world',
-    labelHi: 'तुर्की',
-    nativeName: 'Türkçe',
-    ttsLang: 'tr-TR',
-    onlineTtsCode: 'tr',
-    scriptRegex: LATIN_WORLD_REGEX,
-    isDevanagari: false,
-    isLatinScript: true,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /turkish|türkçe/i,
-    testPhrase: 'Merhaba, bu net bir ses testidir.',
-    offlineHintHi: 'Turkish (Turkey)',
-  },
-  {
-    code: 'it',
-    category: 'world',
-    labelHi: 'इतालवी',
-    nativeName: 'Italiano',
-    ttsLang: 'it-IT',
-    onlineTtsCode: 'it',
-    scriptRegex: LATIN_WORLD_REGEX,
-    isDevanagari: false,
-    isLatinScript: true,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /italian|italiano/i,
-    testPhrase: 'Ciao, questo è un test vocale chiaro.',
-    offlineHintHi: 'Italian (Italy)',
-  },
-  {
-    code: 'zh-CN',
-    category: 'world',
-    labelHi: 'चीनी',
-    nativeName: '中文',
-    ttsLang: 'zh-CN',
-    onlineTtsCode: 'zh-CN',
-    scriptRegex: /[\u4E00-\u9FFF]/,
-    isDevanagari: false,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /chinese|mandarin|中文|普通话/i,
-    testPhrase: '你好，这是一个清晰的语音测试。',
-    offlineHintHi: 'Chinese (China)',
-  },
-  {
-    code: 'ja',
-    category: 'world',
-    labelHi: 'जापानी',
-    nativeName: '日本語',
-    ttsLang: 'ja-JP',
-    onlineTtsCode: 'ja',
-    scriptRegex: /[\u3040-\u30FF\u4E00-\u9FFF]/,
-    isDevanagari: false,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /japanese|日本語/i,
-    testPhrase: 'こんにちは、これはクリアな音声テストです。',
-    offlineHintHi: 'Japanese (Japan)',
-  },
-  {
-    code: 'ko',
-    category: 'world',
-    labelHi: 'कोरियाई',
-    nativeName: '한국어',
-    ttsLang: 'ko-KR',
-    onlineTtsCode: 'ko',
-    scriptRegex: /[\uAC00-\uD7AF\u1100-\u11FF]/,
-    isDevanagari: false,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /korean|한국어/i,
-    testPhrase: '안녕하세요, 이것은 선명한 음성 테스트입니다.',
-    offlineHintHi: 'Korean (South Korea)',
-  },
-  {
-    code: 'id',
-    category: 'world',
-    labelHi: 'इंडोनेशियन',
-    nativeName: 'Bahasa Indonesia',
-    ttsLang: 'id-ID',
-    onlineTtsCode: 'id',
-    scriptRegex: LATIN_WORLD_REGEX,
-    isDevanagari: false,
-    isLatinScript: true,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /indonesian|bahasa indonesia/i,
-    testPhrase: 'Halo, ini adalah tes suara yang jelas.',
-    offlineHintHi: 'Indonesian (Indonesia)',
-  },
-  {
-    code: 'vi',
-    category: 'world',
-    labelHi: 'वियतनामी',
-    nativeName: 'Tiếng Việt',
-    ttsLang: 'vi-VN',
-    onlineTtsCode: 'vi',
-    scriptRegex: LATIN_WORLD_REGEX,
-    isDevanagari: false,
-    isLatinScript: true,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /vietnamese|tiếng việt/i,
-    testPhrase: 'Xin chào, đây là bài kiểm tra giọng nói rõ ràng.',
-    offlineHintHi: 'Vietnamese (Vietnam)',
-  },
-  {
-    code: 'th',
-    category: 'world',
-    labelHi: 'थाई',
-    nativeName: 'ไทย',
-    ttsLang: 'th-TH',
-    onlineTtsCode: 'th',
-    scriptRegex: /[\u0E00-\u0E7F]/,
-    isDevanagari: false,
-    translitPronToOwnScript: false,
-    rtl: false,
-    voicePattern: /thai|ไทย/i,
-    testPhrase: 'สวัสดี นี่คือการทดสอบเสียงที่ชัดเจน',
-    offlineHintHi: 'Thai (Thailand)',
-  },
-  {
-    code: 'fa',
-    category: 'world',
-    labelHi: 'फ़ारसी',
-    nativeName: 'فارسی',
-    ttsLang: 'fa-IR',
-    onlineTtsCode: null,
-    scriptRegex: /[\u0600-\u06FF]/,
-    isDevanagari: false,
-    translitPronToOwnScript: false,
-    rtl: true,
-    voicePattern: /persian|farsi|فارسی/i,
-    testPhrase: 'سلام، این یک آزمایش صدای واضح است.',
-    offlineHintHi: 'Persian (Iran)',
-  },
-];
-
-export const ALL_LANGUAGES: TargetLanguageInfo[] = [...INDIAN_LANGUAGES, ...WORLD_LANGUAGES];
+export const ALL_LANGUAGES: TargetLanguageInfo[] = [...INDIAN_LANGUAGES];
 
 export const SOURCE_LANGUAGES: SourceLanguageInfo[] = [
   {
@@ -555,7 +293,7 @@ export const SOURCE_LANGUAGES: SourceLanguageInfo[] = [
     spaceless: false,
     voicePattern: /english/i,
     testPhrase: 'Hello, this is a clear English voice test.',
-    offlineHintHi: 'English (India / US)',
+    offlineHintHi: 'English (India)',
   },
   {
     code: 'hi',
@@ -600,7 +338,7 @@ export const SOURCE_LANGUAGES: SourceLanguageInfo[] = [
     spaceless: false,
     voicePattern: /nepali|नेपाली/i,
     testPhrase: 'नमस्ते, यो स्पष्ट नेपाली आवाजको परीक्षण हो।',
-    offlineHintHi: 'Nepali (Nepal)',
+    offlineHintHi: 'Nepali (India / Nepal)',
   },
   {
     code: 'sa',
@@ -767,79 +505,6 @@ export const SOURCE_LANGUAGES: SourceLanguageInfo[] = [
     testPhrase: 'سلام، یہ صاف اردو آواز کی جانچ ہے۔',
     offlineHintHi: 'Urdu (India)',
   },
-  {
-    code: 'zh-TW',
-    category: 'world',
-    labelHi: 'पारंपरिक चीनी',
-    nativeName: '繁體中文',
-    ttsLang: 'zh-TW',
-    onlineTtsCode: 'zh-TW',
-    tesseractLang: 'chi_tra',
-    scriptFamily: 'han',
-    rtl: false,
-    spaceless: true,
-    voicePattern: /chinese|taiwan|hong kong|cantonese|繁體|中文/i,
-    testPhrase: '你好，這是一個清晰的語音測試。',
-    offlineHintHi: 'Chinese (Taiwan / Traditional)',
-  },
-  ...WORLD_LANGUAGES.map((w) => ({
-    code: w.code as SourceLangCode,
-    category: 'world' as const,
-    labelHi: w.labelHi,
-    nativeName: w.nativeName,
-    ttsLang: w.ttsLang,
-    onlineTtsCode: w.onlineTtsCode,
-    tesseractLang:
-      w.code === 'es'
-        ? 'spa'
-        : w.code === 'fr'
-          ? 'fra'
-          : w.code === 'de'
-            ? 'deu'
-            : w.code === 'pt'
-              ? 'por'
-              : w.code === 'ru'
-                ? 'rus'
-                : w.code === 'ar'
-                  ? 'ara'
-                  : w.code === 'tr'
-                    ? 'tur'
-                    : w.code === 'it'
-                      ? 'ita'
-                      : w.code === 'zh-CN'
-                        ? 'chi_sim'
-                        : w.code === 'ja'
-                          ? 'jpn'
-                          : w.code === 'ko'
-                            ? 'kor'
-                            : w.code === 'id'
-                              ? 'ind'
-                              : w.code === 'vi'
-                                ? 'vie'
-                                : w.code === 'th'
-                                  ? 'tha'
-                                  : 'fas',
-    scriptFamily: (
-      w.code === 'ru'
-        ? 'cyrillic'
-        : w.code === 'ar' || w.code === 'fa'
-          ? 'arabic'
-          : w.code === 'zh-CN'
-            ? 'han'
-            : w.code === 'ja'
-              ? 'japanese'
-              : w.code === 'ko'
-                ? 'korean'
-                : w.code === 'th'
-                  ? 'thai'
-                  : 'latin'
-    ) as ScriptFamily,
-    rtl: w.rtl,
-    spaceless: w.code === 'zh-CN' || w.code === 'ja' || w.code === 'th',
-    voicePattern: w.voicePattern,
-    testPhrase: w.testPhrase,
-    offlineHintHi: w.offlineHintHi,
-  })),
 ];
 
 const LANG_STORAGE_KEY = 'padhoguide_target_lang_v1';
@@ -903,11 +568,13 @@ export function saveSourceLang(code: SourceLangSelection): void {
 
 export function matchesLanguageScript(text: string, code: TargetLangCode): boolean {
   const info = getTargetLanguage(code);
-  if (info.isLatinScript) {
-    // Ensure Latin-script world languages never accept leaked Indic/CJK/Hangul/Kana/Thai/Arabic/Cyrillic text
-    if (/[\u0900-\u0DFF\u0600-\u06FF\u0400-\u04FF\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF]/.test(text)) {
-      return false;
-    }
+  if (info.isDevanagari) {
+    // Require actual Devanagari letters (exclude danda ।/॥ and digits ०-९ alone)
+    return /[\u0904-\u0939\u093D-\u0950\u0958-\u0963\u0971-\u097F]/.test(text);
+  }
+  if (code === 'ur') {
+    // Require actual Arabic/Urdu letters (exclude Arabic comma ، and question mark ؟ alone)
+    return /[\u0620-\u064A\u066E-\u06D3\u06D5]/.test(text);
   }
   return info.scriptRegex.test(text);
 }
@@ -916,12 +583,6 @@ export function isTargetLanguageVoice(v: SpeechSynthesisVoice, code: TargetLangC
   const info = getTargetLanguage(code);
   const lang = v.lang.toLowerCase().replace('_', '-');
   const prefix = code.toLowerCase();
-  if (code === 'zh-CN') {
-    if (lang === 'zh' || lang.startsWith('zh-cn') || lang.startsWith('zh-hans') || lang.startsWith('cmn')) {
-      return true;
-    }
-    return !lang.startsWith('en') && info.voicePattern.test(v.name);
-  }
   if (lang === prefix || lang.startsWith(`${prefix}-`)) {
     return true;
   }
@@ -934,19 +595,6 @@ export function isTargetLanguageVoice(v: SpeechSynthesisVoice, code: TargetLangC
 export function isSourceLanguageVoice(v: SpeechSynthesisVoice, code: SourceLangCode): boolean {
   if (code === 'en') {
     return v.lang.toLowerCase().startsWith('en');
-  }
-  if (code === 'zh-TW') {
-    const lang = v.lang.toLowerCase().replace('_', '-');
-    if (
-      lang.startsWith('zh-tw') ||
-      lang.startsWith('zh-hant') ||
-      lang.startsWith('zh-hk') ||
-      lang.startsWith('zh-mo') ||
-      lang === 'zh'
-    ) {
-      return true;
-    }
-    return !lang.startsWith('en') && /chinese|taiwan|hong kong|中文|繁體/i.test(v.name);
   }
   if (code === 'sa') {
     const lang = v.lang.toLowerCase().replace('_', '-');

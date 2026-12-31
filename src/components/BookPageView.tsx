@@ -24,7 +24,6 @@ import {
   INDIAN_LANGUAGES,
   SourceLangCode,
   TargetLangCode,
-  WORLD_LANGUAGES,
   getSourceLanguage,
   getTargetLanguage,
 } from '../engine/languages';
@@ -1396,13 +1395,6 @@ export const BookPageView: React.FC<BookPageViewProps> = ({
                     >
                       <optgroup label={uiMsg('Indian Languages', 'ભારતીય ભાષાઓ', 'भारतीय भाषाएँ')}>
                         {INDIAN_LANGUAGES.map((l) => (
-                          <option key={l.code} value={l.code}>
-                            {l.nativeName} ({l.labelHi})
-                          </option>
-                        ))}
-                      </optgroup>
-                      <optgroup label={uiMsg('World Languages', 'વિશ્વ ભાષાઓ', 'विश्व भाषाएँ')}>
-                        {WORLD_LANGUAGES.map((l) => (
                           <option key={l.code} value={l.code}>
                             {l.nativeName} ({l.labelHi})
                           </option>

@@ -29,15 +29,10 @@ export interface FreeLibraryLanguageOption {
 export const FREE_LIBRARY_LANGUAGES: FreeLibraryLanguageOption[] = [
   { code: 'en', labelEn: 'English', labelGu: 'અંગ્રેજી', labelHi: 'इंग्लिश', sourceLang: 'en' },
   { code: 'hi', labelEn: 'Hindi', labelGu: 'હિન્દી', labelHi: 'हिंदी', sourceLang: 'hi' },
+  { code: 'gu', labelEn: 'Gujarati', labelGu: 'ગુજરાતી', labelHi: 'गुजराती', sourceLang: 'gu' },
   { code: 'sa', labelEn: 'Sanskrit', labelGu: 'સંસ્કૃત', labelHi: 'संस्कृत', sourceLang: 'sa' },
   { code: 'mr', labelEn: 'Marathi', labelGu: 'મરાઠી', labelHi: 'मराठी', sourceLang: 'mr' },
   { code: 'ne', labelEn: 'Nepali', labelGu: 'નેપાળી', labelHi: 'नेपाली', sourceLang: 'ne' },
-  { code: 'es', labelEn: 'Spanish', labelGu: 'સ્પેનિશ', labelHi: 'स्पैनिश', sourceLang: 'es' },
-  { code: 'fr', labelEn: 'French', labelGu: 'ફ્રેન્ચ', labelHi: 'फ़्रेंच', sourceLang: 'fr' },
-  { code: 'de', labelEn: 'German', labelGu: 'જર્મન', labelHi: 'जर्मन', sourceLang: 'de' },
-  { code: 'ru', labelEn: 'Russian', labelGu: 'રશિયન', labelHi: 'रूसी', sourceLang: 'ru' },
-  { code: 'ar', labelEn: 'Arabic', labelGu: 'અરબી', labelHi: 'अरबी', sourceLang: 'ar' },
-  { code: 'ja', labelEn: 'Japanese', labelGu: 'જાપાની', labelHi: 'जापानी', sourceLang: 'ja' },
 ];
 
 const ARCHIVE_LANG_FILTERS: Record<string, string> = {
@@ -47,12 +42,6 @@ const ARCHIVE_LANG_FILTERS: Record<string, string> = {
   sa: '(san OR sanskrit)',
   mr: '(mar OR marathi)',
   ne: '(nep OR nepali)',
-  es: '(spa OR spanish)',
-  fr: '(fre OR french)',
-  de: '(ger OR german)',
-  ru: '(rus OR russian)',
-  ar: '(ara OR arabic)',
-  ja: '(jpn OR japanese)',
 };
 
 const ALLOWED_LANG_CODES = new Set(FREE_LIBRARY_LANGUAGES.map((l) => l.code));

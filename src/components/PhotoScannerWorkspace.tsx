@@ -34,6 +34,7 @@ import {
   detectLanguageFromText,
   detectLanguageOnline,
   detectScriptOverride,
+  detectWorldLanguageLabel,
   isScriptCompatibleWithLang,
 } from '../engine/sourceDetect';
 import { useUiLang } from '../engine/uiLang';
@@ -64,8 +65,6 @@ const QUICK_RETRY_LANGS: Array<{
   labelGu: string;
   labelHi: string;
 }> = [
-  { code: 'zh-CN', labelEn: 'Chinese', labelGu: 'ચીની', labelHi: 'चीनी' },
-  { code: 'zh-TW', labelEn: 'Trad. Chinese', labelGu: 'પરંપ. ચીની', labelHi: 'पारंपरिक चीनी' },
   { code: 'hi', labelEn: 'Hindi', labelGu: 'હિન્દી', labelHi: 'हिंदी' },
   { code: 'gu', labelEn: 'Gujarati', labelGu: 'ગુજરાતી', labelHi: 'गुजराती' },
   { code: 'mr', labelEn: 'Marathi', labelGu: 'મરાઠી', labelHi: 'मराठी' },
@@ -81,12 +80,6 @@ const QUICK_RETRY_LANGS: Array<{
   { code: 'sa', labelEn: 'Sanskrit', labelGu: 'સંસ્કૃત', labelHi: 'संस्कृत' },
   { code: 'ur', labelEn: 'Urdu', labelGu: 'ઉર્દૂ', labelHi: 'उर्दू' },
   { code: 'en', labelEn: 'English', labelGu: 'અંગ્રેજી', labelHi: 'इंग्लिश' },
-  { code: 'ja', labelEn: 'Japanese', labelGu: 'જાપાની', labelHi: 'जापानी' },
-  { code: 'ko', labelEn: 'Korean', labelGu: 'કોરિયાઈ', labelHi: 'कोरियाई' },
-  { code: 'ar', labelEn: 'Arabic', labelGu: 'અરબી', labelHi: 'अरबी' },
-  { code: 'ru', labelEn: 'Russian', labelGu: 'રશિયન', labelHi: 'रूसी' },
-  { code: 'th', labelEn: 'Thai', labelGu: 'થાઈ', labelHi: 'थाई' },
-  { code: 'es', labelEn: 'Spanish', labelGu: 'સ્પેનિશ', labelHi: 'स्पैनिश' },
 ];
 
 type InputSubTab = 'photo' | 'samples' | 'paste';
@@ -508,8 +501,26 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
       const trimmed = rawText.trim();
       if (!trimmed || isDetectingText) return;
 
+      const NON_LATIN_EXTRA_CODES = new Set([
+        'zh', 'ja', 'ko', 'th', 'ru', 'uk', 'ar', 'fa', 'el', 'he', 'hy', 'ka', 'am', 'my', 'km', 'lo', 'si', 'bo',
+      ]);
+      const worldDet = detectWorldLanguageLabel(trimmed);
       let detected: SourceLangCode = sourceSelection === 'auto' ? 'en' : sourceSelection;
-      if (sourceSelection === 'auto') {
+      let notice: string | undefined;
+
+      if (
+        !worldDet.supportedAsSource &&
+        (sourceSelection === 'auto' || NON_LATIN_EXTRA_CODES.has(worldDet.code))
+      ) {
+        const langName =
+          uiLang === 'en' ? worldDet.nameEn : uiLang === 'gu' ? worldDet.nameGu : worldDet.nameHi;
+        detected = detectLanguageFromText(trimmed).lang;
+        notice = uiMsg(
+          `Detected: ${langName}. Only English and 14 Indian languages are enabled in this app, so your text is shown as-is.`,
+          `ઓળખાયેલ ભાષા: ${langName}. આ એપમાં ફક્ત અંગ્રેજી અને 14 ભારતીય ભાષાઓ ઉપલબ્ધ છે, એટલે ટેક્સ્ટ જેમનું તેમ બતાવ્યું છે.`,
+          `पहचानी गई भाषा: ${langName}। इस ऐप में अभी केवल इंग्लिश और 14 भारतीय भाषाएँ उपलब्ध हैं, इसलिए आपका टेक्स्ट जैसा है वैसा दिखाया गया है।`
+        );
+      } else if (sourceSelection === 'auto') {
         const localDet = detectLanguageFromText(trimmed);
         detected = localDet.lang;
         if (preferOnline && localDet.confidence !== 'high') {
@@ -529,8 +540,15 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
           detected = scriptOverride;
         }
       }
-      const label =
-        uiLang === 'en' ? getSourceLanguage(detected).nativeName : getSourceLanguage(detected).labelHi;
+      const label = !worldDet.supportedAsSource
+        ? uiLang === 'en'
+          ? worldDet.nameEn
+          : uiLang === 'gu'
+            ? worldDet.nameGu
+            : worldDet.nameHi
+        : uiLang === 'en'
+          ? getSourceLanguage(detected).nativeName
+          : getSourceLanguage(detected).labelHi;
       const firstLine = trimmed.split('\n')[0]?.trim() || '';
       const autoTitle =
         customTitle?.trim() ||
@@ -540,7 +558,7 @@ export const PhotoScannerWorkspace: React.FC<PhotoScannerWorkspaceProps> = ({
             : firstLine
           : uiMsg(`My ${label} Lesson`, `મારો ${label} પાઠ`, `मेरा ${label} पाठ`));
       setPasteHint('');
-      onChapterReady(autoTitle, trimmed, 'text', detected);
+      onChapterReady(autoTitle, trimmed, 'text', detected, notice);
     },
     [isDetectingText, onChapterReady, preferOnline, sourceSelection, uiLang, uiMsg]
   );
