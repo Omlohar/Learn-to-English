@@ -66,6 +66,7 @@ const QUICK_RETRY_LANGS: Array<{
   labelHi: string;
 }> = [
   { code: 'hi', labelEn: 'Hindi', labelGu: 'હિન્દી', labelHi: 'हिंदी' },
+  { code: 'hi-Latn', labelEn: 'Hinglish', labelGu: 'હિંગ્લિશ', labelHi: 'हिंग्लिश' },
   { code: 'gu', labelEn: 'Gujarati', labelGu: 'ગુજરાતી', labelHi: 'गुजराती' },
   { code: 'mr', labelEn: 'Marathi', labelGu: 'મરાઠી', labelHi: 'मराठी' },
   { code: 'bn', labelEn: 'Bengali', labelGu: 'બંગાળી', labelHi: 'बांग्ला' },

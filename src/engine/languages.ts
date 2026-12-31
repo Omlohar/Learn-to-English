@@ -12,7 +12,8 @@ export type IndianLangCode =
   | 'ne'
   | 'or'
   | 'as'
-  | 'sa';
+  | 'sa'
+  | 'hi-Latn';
 
 export type TargetLangCode = IndianLangCode;
 export type SourceLangCode = 'en' | IndianLangCode;
@@ -79,6 +80,21 @@ export const INDIAN_LANGUAGES: TargetLanguageInfo[] = [
     voicePattern: /hindi|हिन्दी|हिंदी/i,
     testPhrase: 'नमस्ते, यह साफ़ हिंदी आवाज़ की जाँच है।',
     offlineHintHi: 'Hindi (India)',
+  },
+  {
+    code: 'hi-Latn',
+    category: 'india',
+    labelHi: 'हिंग्लिश',
+    nativeName: 'Hinglish',
+    ttsLang: 'hi-IN',
+    onlineTtsCode: 'hi',
+    scriptRegex: /[A-Za-z]/,
+    isDevanagari: false,
+    translitPronToOwnScript: false,
+    rtl: false,
+    voicePattern: /hindi|हिन्दी|हिंदी/i,
+    testPhrase: 'नमस्ते, यह हिंग्लिश के लिए साफ़ हिंदी आवाज़ की जाँच है।',
+    offlineHintHi: 'Hindi / Hinglish (India)',
   },
   {
     code: 'sa',
@@ -309,6 +325,21 @@ export const SOURCE_LANGUAGES: SourceLanguageInfo[] = [
     voicePattern: /hindi|हिन्दी|हिंदी/i,
     testPhrase: 'नमस्ते, यह साफ़ हिंदी आवाज़ की जाँच है।',
     offlineHintHi: 'Hindi (India)',
+  },
+  {
+    code: 'hi-Latn',
+    category: 'core',
+    labelHi: 'हिंग्लिश',
+    nativeName: 'Hinglish',
+    ttsLang: 'hi-IN',
+    onlineTtsCode: 'hi',
+    tesseractLang: 'eng',
+    scriptFamily: 'latin',
+    rtl: false,
+    spaceless: false,
+    voicePattern: /hindi|हिन्दी|हिंदी/i,
+    testPhrase: 'namaste, yeh saaf hinglish awaaz ki jaanch hai.',
+    offlineHintHi: 'Hindi / Hinglish (India)',
   },
   {
     code: 'mr',
@@ -568,6 +599,11 @@ export function saveSourceLang(code: SourceLangSelection): void {
 
 export function matchesLanguageScript(text: string, code: TargetLangCode): boolean {
   const info = getTargetLanguage(code);
+  if (code === 'hi-Latn') {
+    const latinCount = (text.match(/[A-Za-z]/g) || []).length;
+    const indicCount = (text.match(/[\u0900-\u0D7F\u0600-\u06FF]/g) || []).length;
+    return latinCount >= 1 && latinCount >= indicCount;
+  }
   if (info.isDevanagari) {
     // Require actual Devanagari letters (exclude danda ।/॥ and digits ०-९ alone)
     return /[\u0904-\u0939\u093D-\u0950\u0958-\u0963\u0971-\u097F]/.test(text);
@@ -583,6 +619,9 @@ export function isTargetLanguageVoice(v: SpeechSynthesisVoice, code: TargetLangC
   const info = getTargetLanguage(code);
   const lang = v.lang.toLowerCase().replace('_', '-');
   const prefix = code.toLowerCase();
+  if (code === 'hi-Latn') {
+    return lang === 'hi' || lang.startsWith('hi-') || lang === 'hin' || /hindi|हिन्दी|हिंदी/i.test(v.name);
+  }
   if (lang === prefix || lang.startsWith(`${prefix}-`)) {
     return true;
   }
@@ -595,6 +634,9 @@ export function isTargetLanguageVoice(v: SpeechSynthesisVoice, code: TargetLangC
 export function isSourceLanguageVoice(v: SpeechSynthesisVoice, code: SourceLangCode): boolean {
   if (code === 'en') {
     return v.lang.toLowerCase().startsWith('en');
+  }
+  if (code === 'hi-Latn') {
+    return isTargetLanguageVoice(v, 'hi-Latn');
   }
   if (code === 'sa') {
     const lang = v.lang.toLowerCase().replace('_', '-');

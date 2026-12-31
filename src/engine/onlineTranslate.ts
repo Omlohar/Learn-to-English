@@ -5,41 +5,107 @@ import {
   matchesLanguageScript,
 } from './languages';
 import { normalizeSourceLookupWord } from './foreignPhonetics';
+import { devanagariToHinglish } from './hinglish';
 
 /**
  * Keyless browser-side online translation (zero API keys, zero backend).
- * Primary: Google Translate GTX endpoint (with automatic 429/error cooldown).
- * Fallback: MyMemory public API (CORS `*`).
- * Supports English + 14 Indian languages (15 source, 14 Indian target).
+ * Tier 1 (Primary): Google Translate NMT (`client=it`, CORS `*`, dictionary `dt=bd` + romanization `dt=rm`).
+ * Tier 2 (Backup Google): Google Translate (`client=gtx`, separate cooldown).
+ * Tier 3 (Fallback): MyMemory public API (CORS `*`, MT! priority + wrapped single-word lookup).
+ * Supports English + 14 Indian languages + Hinglish (hi-Latn) (16 source, 15 target).
  * Caches verified native-script results in localStorage for future offline reads.
  */
 
-const HINDI_CACHE_KEY = 'padhoguide_online_hi_cache_v2';
-const HINDI_WORD_CACHE_KEY = 'padhoguide_word_hi_cache_v2';
+const HINDI_CACHE_KEY = 'padhoguide_online_hi_cache_v3';
+const HINDI_WORD_CACHE_KEY = 'padhoguide_word_hi_cache_v3';
+const HINGLISH_SPOKEN_HI_KEY = 'padhoguide_hinglish_spoken_hi_v1';
 const MAX_CACHE_ENTRIES = 350;
 const MAX_WORD_CACHE_ENTRIES = 1500;
+const MAX_HINGLISH_SPOKEN_ENTRIES = 500;
 
 const sentCaches = new Map<string, Map<string, string>>();
 const wordCaches = new Map<string, Map<string, string>>();
 const romanCache = new Map<string, string>();
+let hinglishHindiMap: Map<string, string> | null = null;
 
-// Short cooldown if Google GTX rate-limits (HTTP 429) so we switch immediately to MyMemory
-let gtxCooldownUntil = 0;
+function getHinglishHindiMap(): Map<string, string> {
+  if (hinglishHindiMap) return hinglishHindiMap;
+  const map = new Map<string, string>();
+  hinglishHindiMap = map;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(HINGLISH_SPOKEN_HI_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, string>;
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === 'string' && v.trim()) {
+            map.set(k.trim().toLowerCase(), v.trim());
+          }
+        }
+      }
+    } catch {
+      // ignore parse errors
+    }
+  }
+  return map;
+}
+
+function recordHinglishCompanion(hinglish: string, hindi: string): void {
+  const hl = hinglish.replace(/\s+/g, ' ').trim().toLowerCase();
+  const hi = hindi.replace(/\s+/g, ' ').trim();
+  if (!hl || !hi || !matchesLanguageScript(hi, 'hi')) return;
+  const map = getHinglishHindiMap();
+  map.set(hl, hi);
+  if (typeof window !== 'undefined') {
+    try {
+      const entries = Array.from(map.entries()).slice(-MAX_HINGLISH_SPOKEN_ENTRIES);
+      const obj: Record<string, string> = {};
+      for (const [k, v] of entries) obj[k] = v;
+      localStorage.setItem(HINGLISH_SPOKEN_HI_KEY, JSON.stringify(obj));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+}
+
+/** Returns the Devanagari Hindi companion string for speaking Hinglish naturally with a Hindi voice. */
+export function getHinglishSpokenHindi(hinglishText: string): string | null {
+  const key = hinglishText.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!key) return null;
+  const map = getHinglishHindiMap();
+  const exact = map.get(key);
+  if (exact) return exact;
+  // Also try stripping trailing punctuation for word/phrase lookups
+  const stripped = key.replace(/[.,!?;:'"()[\]{}]+$/g, '').trim();
+  if (stripped && stripped !== key) {
+    return map.get(stripped) || null;
+  }
+  return null;
+}
+
+type GoogleClient = 'it' | 'gtx';
+const GOOGLE_CLIENTS: GoogleClient[] = ['it', 'gtx'];
+const googleCooldownUntil: Record<GoogleClient, number> = { it: 0, gtx: 0 };
 // Cooldown if MyMemory returns daily-quota 429 so we stop wasting retries on every sentence/word
 let myMemoryCooldownUntil = 0;
 
+function hasAvailableGoogleClient(): boolean {
+  const now = Date.now();
+  return GOOGLE_CLIENTS.some((c) => now >= googleCooldownUntil[c]);
+}
+
 function sentenceCacheKey(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): string {
   if (sourceLang === 'en') {
-    return lang === 'hi' ? HINDI_CACHE_KEY : `padhoguide_online_${lang}_cache_v2`;
+    return lang === 'hi' ? HINDI_CACHE_KEY : `padhoguide_online_${lang}_cache_v3`;
   }
-  return `padhoguide_online_${sourceLang}_${lang}_cache_v2`;
+  return `padhoguide_online_${sourceLang}_${lang}_cache_v3`;
 }
 
 function wordCacheKey(lang: TargetLangCode, sourceLang: SourceLangCode = 'en'): string {
   if (sourceLang === 'en') {
-    return lang === 'hi' ? HINDI_WORD_CACHE_KEY : `padhoguide_word_${lang}_cache_v2`;
+    return lang === 'hi' ? HINDI_WORD_CACHE_KEY : `padhoguide_word_${lang}_cache_v3`;
   }
-  return `padhoguide_word_${sourceLang}_${lang}_cache_v2`;
+  return `padhoguide_word_${sourceLang}_${lang}_cache_v3`;
 }
 
 function normalizeSentenceKey(raw: string): string {
@@ -66,7 +132,9 @@ function decodeHtmlEntities(raw: string, preserveNewlines = false): string {
     .replace(/&apos;/gi, "'")
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&');
+    .replace(/&amp;/gi, '&')
+    // Strip stray trailing ZWNJ/ZWJ sometimes appended by Google Translate on Sanskrit words (e.g. "जलम्‌")
+    .replace(/[\u200C\u200D]+(?=\s|$|[.,!?;:|।॥])/g, '');
   if (preserveNewlines) {
     return decoded
       .split(/\r?\n/)
@@ -77,6 +145,15 @@ function decodeHtmlEntities(raw: string, preserveNewlines = false): string {
   return decoded.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+function polishTargetOutput(text: string, targetLang: TargetLangCode | 'en'): string {
+  const cleaned = decodeHtmlEntities(text);
+  // Google Translate sometimes emits ASCII pipe "|" instead of danda "।" for Odia sentence endings
+  if (targetLang === 'or') {
+    return cleaned.replace(/\s*\|\s*$/g, '।').replace(/\s+\|\s+/g, '। ');
+  }
+  return cleaned;
+}
+
 function isBadTranslationString(text: string): boolean {
   return /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE|PLEASE SELECT TWO|NO QUERY|my\s*memory\s*translate|zodiac\s+symbol\s+for|essay\s+on\b|^\s*0\s*मी\s*\(|<[^>]+>|à´|àµ|â€™|â€œ|â€\x9d/i.test(
     text
@@ -85,6 +162,7 @@ function isBadTranslationString(text: string): boolean {
 
 /** Rejects obvious cross-Indic script mixing (e.g. Bengali virama leaked into Sanskrit/Hindi). */
 function hasForeignIndicMix(text: string, targetLang: TargetLangCode): boolean {
+  if (targetLang === 'hi-Latn') return false;
   const family = getSourceLanguage(targetLang).scriptFamily;
   const blockRanges: Array<[string, RegExp]> = [
     ['devanagari', /[\u0900-\u0963\u0966-\u097F]/],
@@ -314,7 +392,7 @@ async function fetchWithTimeout(
   }
 }
 
-function isGtxBlockedResponse(res: Response): boolean {
+function isGoogleBlockedResponse(res: Response, client: GoogleClient): boolean {
   const contentType = res.headers?.get?.('content-type') || '';
   if (
     res.status === 429 ||
@@ -322,10 +400,38 @@ function isGtxBlockedResponse(res: Response): boolean {
     (res.url && res.url.includes('/sorry')) ||
     contentType.includes('text/html')
   ) {
-    gtxCooldownUntil = Date.now() + 60_000;
+    googleCooldownUntil[client] = Date.now() + 60_000;
     return true;
   }
   return false;
+}
+
+async function fetchGoogleJson(
+  text: string,
+  targetLang: TargetLangCode | 'en',
+  sourceLang: SourceLangCode,
+  extraDt: string,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<unknown | null> {
+  const now = Date.now();
+  for (const client of GOOGLE_CLIENTS) {
+    if (externalSignal?.aborted) return null;
+    if (now < googleCooldownUntil[client]) continue;
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=${client}&sl=${encodeURIComponent(
+        sourceLang
+      )}&tl=${encodeURIComponent(targetLang)}${extraDt}&q=${encodeURIComponent(text)}`;
+      const res = await fetchWithTimeout(url, timeoutMs, externalSignal);
+      if (isGoogleBlockedResponse(res, client)) continue;
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data)) return data;
+    } catch {
+      // Try next Google client
+    }
+  }
+  return null;
 }
 
 async function fetchGtxTranslation(
@@ -334,30 +440,28 @@ async function fetchGtxTranslation(
   externalSignal?: AbortSignal,
   sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
-  if (Date.now() < gtxCooldownUntil) return null;
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
-      sourceLang
-    )}&tl=${encodeURIComponent(targetLang)}&dt=t&q=${encodeURIComponent(text)}`;
-    const res = await fetchWithTimeout(url, 3200, externalSignal);
-    if (isGtxBlockedResponse(res)) return null;
-    if (!res.ok) return null;
-    const data = await res.json();
-    if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
-    const combined = data[0]
-      .map((chunk: unknown) =>
-        Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''
-      )
-      .join('')
-      .trim();
-    return combined ? decodeHtmlEntities(combined, true) : null;
-  } catch {
-    return null;
+  if (!hasAvailableGoogleClient()) return null;
+  const data = await fetchGoogleJson(text, targetLang, sourceLang, '&dt=t', 4000, externalSignal);
+  if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+  const combined = data[0]
+    .map((chunk: unknown) =>
+      Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''
+    )
+    .join('')
+    .trim();
+  if (!combined) return null;
+  const decoded = decodeHtmlEntities(combined, true);
+  if (targetLang === 'or') {
+    return decoded
+      .split('\n')
+      .map((line) => line.replace(/\s*\|\s*$/g, '।').replace(/\s+\|\s+/g, '। '))
+      .join('\n');
   }
+  return decoded;
 }
 
 /**
- * Fetches online romanization (`dt=rm`) for non-Latin scripts (Chinese, Japanese, Korean, Arabic, Russian, Thai, Persian)
+ * Fetches online romanization (`dt=rm`) for non-Latin Indian scripts
  * so we can render readable Indian-script pronunciation.
  */
 export async function fetchWordRomanizationOnline(
@@ -369,18 +473,12 @@ export async function fetchWordRomanizationOnline(
   if (!clean) return null;
   const cacheKey = `${sourceLang}:${clean}`;
   if (romanCache.has(cacheKey)) return romanCache.get(cacheKey) || null;
-  if (Date.now() < gtxCooldownUntil) return null;
+  if (!hasAvailableGoogleClient()) return null;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
 
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
-      sourceLang
-    )}&tl=en&dt=rm&q=${encodeURIComponent(clean)}`;
-    const res = await fetchWithTimeout(url, 3000, externalSignal);
-    if (isGtxBlockedResponse(res)) return null;
-    if (!res.ok) return null;
-    const data = await res.json();
-    const row = Array.isArray(data?.[0]) ? data[0][0] : null;
+    const data = await fetchGoogleJson(clean, 'en', sourceLang, '&dt=rm', 3200, externalSignal);
+    const row = Array.isArray(data) && Array.isArray(data[0]) ? data[0][0] : null;
     const rm =
       Array.isArray(row) && typeof row[3] === 'string'
         ? row[3].trim()
@@ -397,6 +495,164 @@ export async function fetchWordRomanizationOnline(
   return null;
 }
 
+function extractGoogleRomanization(data: unknown, preserveNewlines = false): string | null {
+  if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+  const parts: string[] = [];
+  for (const chunk of data[0]) {
+    if (
+      Array.isArray(chunk) &&
+      chunk[0] === null &&
+      chunk[1] === null &&
+      typeof chunk[2] === 'string' &&
+      chunk[2].trim()
+    ) {
+      parts.push(chunk[2]);
+    }
+  }
+  if (parts.length > 0) {
+    const joined = preserveNewlines ? parts.join('\n') : parts.join(' ');
+    return decodeHtmlEntities(joined, preserveNewlines).trim() || null;
+  }
+  return null;
+}
+
+/**
+ * Batches `batch.join('\n')` in ONE Google `tl=hi&dt=t&dt=rm` request.
+ * Uses Google's romanization line-by-line when line counts match, otherwise falls back
+ * to the local offline Devanagari -> Hinglish converter — recording Hindi voice companions for all.
+ */
+async function fetchHindiAndHinglishBatch(
+  batch: string[],
+  sourceLang: SourceLangCode,
+  externalSignal?: AbortSignal,
+  isSingleWord = false
+): Promise<Array<{ hinglish: string; hindi: string } | null> | null> {
+  if (batch.length === 0 || !hasAvailableGoogleClient()) return null;
+  const query = isSingleWord && sourceLang === 'en' ? batch.map((w) => w.toLowerCase()) : batch;
+  const data = await fetchGoogleJson(
+    query.join('\n'),
+    'hi',
+    sourceLang,
+    '&dt=t&dt=rm',
+    4500,
+    externalSignal
+  );
+  if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+
+  const rawHindi = data[0]
+    .map((chunk: unknown) => (Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''))
+    .join('');
+  const decodedHindi = decodeHtmlEntities(rawHindi, true);
+  const hindiLines = decodedHindi
+    .split(/\n+/)
+    .map((l) => polishTargetOutput(l, 'hi'))
+    .filter(Boolean);
+  if (hindiLines.length !== batch.length) return null;
+
+  const rawRoman = extractGoogleRomanization(data, true);
+  const romanLines = rawRoman
+    ? rawRoman
+        .split(/\n+/)
+        .map((l) => l.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+    : [];
+  const hasAlignedRoman = romanLines.length === batch.length;
+
+  return batch.map((src, idx) => {
+    const hiLine = hindiLines[idx];
+    if (!isValidTargetText(hiLine, 'hi', src, sourceLang)) return null;
+    if (hasAlignedRoman) {
+      const rmLine = romanLines[idx];
+      if (isValidTargetText(rmLine, 'hi-Latn', src, sourceLang)) {
+        return { hinglish: rmLine, hindi: hiLine };
+      }
+    }
+    const localHl = devanagariToHinglish(hiLine);
+    if (localHl && isValidTargetText(localHl, 'hi-Latn', src, sourceLang)) {
+      return { hinglish: localHl, hindi: hiLine };
+    }
+    return null;
+  });
+}
+
+async function fetchHindiAndHinglish(
+  text: string,
+  sourceLang: SourceLangCode,
+  externalSignal?: AbortSignal,
+  isSingleWord = false
+): Promise<string | null> {
+  const clean = normalizeSentenceKey(text);
+  if (!clean) return null;
+
+  // Instant, 100% offline conversion when source is already Devanagari Hindi
+  if (sourceLang === 'hi') {
+    const hl = devanagariToHinglish(clean);
+    if (hl) recordHinglishCompanion(hl, clean);
+    return hl || null;
+  }
+
+  const queryText = isSingleWord && sourceLang === 'en' ? clean.toLowerCase() : clean;
+
+  // Tier 1 & 2: Google Translate `tl=hi&dt=t&dt=rm` returns BOTH Devanagari Hindi and natural Roman Hinglish
+  if (hasAvailableGoogleClient()) {
+    try {
+      const data = await fetchGoogleJson(
+        queryText,
+        'hi',
+        sourceLang,
+        '&dt=t&dt=rm',
+        4000,
+        externalSignal
+      );
+      if (Array.isArray(data) && Array.isArray(data[0])) {
+        const hindiText = polishTargetOutput(
+          data[0]
+            .map((chunk: unknown) =>
+              Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''
+            )
+            .join(''),
+          'hi'
+        );
+        const romanText = extractGoogleRomanization(data);
+        const validHindi = isValidTargetText(hindiText, 'hi', clean, sourceLang) ? hindiText : null;
+
+        if (romanText && isValidTargetText(romanText, 'hi-Latn', clean, sourceLang)) {
+          const cleanedRoman = romanText.replace(/\s+/g, ' ').trim();
+          if (validHindi) recordHinglishCompanion(cleanedRoman, validHindi);
+          return cleanedRoman;
+        }
+        if (validHindi) {
+          const hl = devanagariToHinglish(validHindi);
+          if (isValidTargetText(hl, 'hi-Latn', clean, sourceLang)) {
+            recordHinglishCompanion(hl, validHindi);
+            return hl;
+          }
+        }
+      }
+    } catch {
+      // Fall through to Hindi fallback + local converter
+    }
+  }
+
+  if (externalSignal?.aborted) return null;
+
+  // Fallback: translate to Devanagari Hindi via normal reliable path, then convert locally
+  const fallbackHi = isSingleWord
+    ? await fetchWordDictionaryMeaning(clean, 'hi', externalSignal, sourceLang)
+    : await fetchSingleTranslationReliable(clean, 'hi', externalSignal, sourceLang);
+  if (fallbackHi && isValidTargetText(fallbackHi, 'hi', clean, sourceLang)) {
+    // Keep only the first synonym for single words so Hinglish stays crisp
+    const primaryHi = isSingleWord ? fallbackHi.split(',')[0].trim() : fallbackHi;
+    const hl = devanagariToHinglish(primaryHi);
+    if (isValidTargetText(hl, 'hi-Latn', clean, sourceLang)) {
+      recordHinglishCompanion(hl, primaryHi);
+      return hl;
+    }
+  }
+
+  return null;
+}
+
 async function fetchMyMemoryTranslation(
   text: string,
   targetLang: TargetLangCode | 'en',
@@ -405,6 +661,8 @@ async function fetchMyMemoryTranslation(
 ): Promise<string | null> {
   const clean = normalizeSentenceKey(text);
   if (!clean) return null;
+  // MyMemory does not support hi-Latn as target, though it DOES support hi-Latn -> Indic sources
+  if (targetLang === 'hi-Latn') return null;
   if (Date.now() < myMemoryCooldownUntil) return null;
 
   // MyMemory enforces a ~500 char query limit; split long text at natural boundaries
@@ -631,6 +889,9 @@ async function fetchDirectTranslationReliable(
   const clean = normalizeSentenceKey(text);
   if (!clean) return null;
   if ((sourceLang as string) === (targetLang as string)) return clean;
+  if (targetLang === 'hi-Latn') {
+    return fetchHindiAndHinglish(clean, sourceLang, externalSignal, false);
+  }
 
   const gtx = await fetchGtxTranslation(clean, targetLang, externalSignal, sourceLang);
   if (isValidTargetText(gtx, targetLang, clean, sourceLang)) {
@@ -713,26 +974,39 @@ async function fetchSingleTranslationReliable(
   if (!clean) return null;
   if ((sourceLang as string) === (targetLang as string)) return clean;
 
-  // Direct sa -> target on public translators frequently echoes Sanskrit or gives poor literal output.
-  if (sourceLang === 'sa') {
-    const pivoted = await fetchPivotViaEnglish(clean, 'sa', targetLang, externalSignal, false);
-    if (pivoted) return pivoted;
-    if (externalSignal?.aborted) return null;
-    return fetchDirectTranslationReliable(clean, targetLang, externalSignal, sourceLang);
+  // Target Hinglish (hi-Latn): Google `tl=hi&dt=t&dt=rm` + local converter + Hindi voice companion
+  if (targetLang === 'hi-Latn') {
+    return fetchHindiAndHinglish(clean, sourceLang, externalSignal, false);
   }
 
-  // Try fast Google GTX direct first when not in cooldown
+  // Source Hinglish -> Target Hindi: Google echoes `sl=hi-Latn&tl=hi`, so pivot via English first,
+  // and if Google/English pivot is unavailable (e.g. 429), pivot via Gujarati on MyMemory
+  if (sourceLang === 'hi-Latn' && targetLang === 'hi') {
+    const pivoted = await fetchPivotViaEnglish(clean, 'hi-Latn', 'hi', externalSignal, false);
+    if (pivoted) return polishTargetOutput(pivoted, 'hi');
+    if (externalSignal?.aborted) return null;
+    const guPivot = await fetchMyMemoryTranslation(clean, 'gu', externalSignal, 'hi-Latn');
+    if (guPivot && isValidTargetText(guPivot, 'gu', clean, 'hi-Latn')) {
+      const hiFromGu = await fetchMyMemoryTranslation(guPivot, 'hi', externalSignal, 'gu');
+      if (hiFromGu && isValidTargetText(hiFromGu, 'hi', clean, 'hi-Latn')) {
+        return polishTargetOutput(hiFromGu, 'hi');
+      }
+    }
+    return null;
+  }
+
+  // Tier 1 & 2: Real Google Translate NMT (client=it -> client=gtx) handles all other pairs directly
   const gtx = await fetchGtxTranslation(clean, targetLang, externalSignal, sourceLang);
   if (isValidTargetText(gtx, targetLang, clean, sourceLang)) {
-    return gtx.trim();
+    return polishTargetOutput(gtx, targetLang);
   }
   if (externalSignal?.aborted) return null;
 
-  // For known weak cross-Indian pairs on MyMemory (as/or/kn -> Indian), pivot via English first
+  // Tier 3 (MyMemory fallback): pivot weak cross-Indian pairs (sa/as/or/kn) via English first
   const isCrossIndian = sourceLang !== 'en';
   if (isCrossIndian && MYMEMORY_PIVOT_SOURCES.has(sourceLang)) {
     const pivoted = await fetchPivotViaEnglish(clean, sourceLang, targetLang, externalSignal, false);
-    if (pivoted) return pivoted;
+    if (pivoted) return polishTargetOutput(pivoted, targetLang);
     if (externalSignal?.aborted) return null;
   }
 
@@ -740,17 +1014,17 @@ async function fetchSingleTranslationReliable(
   const mm = await fetchMyMemoryTranslation(clean, targetLang, externalSignal, sourceLang);
   const mmValid = isValidTargetText(mm, targetLang, clean, sourceLang);
   if (mmValid && (!isCrossIndian || !isSuspiciouslyTruncated(clean, mm))) {
-    return mm.trim();
+    return polishTargetOutput(mm, targetLang);
   }
   if (externalSignal?.aborted) return null;
 
   // If cross-Indian MyMemory direct failed or dropped clauses, rescue via English pivot
   if (isCrossIndian && !MYMEMORY_PIVOT_SOURCES.has(sourceLang)) {
     const pivoted = await fetchPivotViaEnglish(clean, sourceLang, targetLang, externalSignal, false);
-    if (pivoted) return pivoted;
+    if (pivoted) return polishTargetOutput(pivoted, targetLang);
   }
 
-  return mmValid ? mm.trim() : null;
+  return mmValid ? polishTargetOutput(mm, targetLang) : null;
 }
 
 async function fetchWordDictionaryMeaning(
@@ -760,70 +1034,92 @@ async function fetchWordDictionaryMeaning(
   sourceLang: SourceLangCode = 'en'
 ): Promise<string | null> {
   if ((sourceLang as string) === (targetLang as string)) return word;
-  if (sourceLang === 'sa') {
-    const pivoted = await fetchPivotViaEnglish(word, 'sa', targetLang, externalSignal, true);
-    if (pivoted) return pivoted;
-    if (externalSignal?.aborted) return null;
+  if (targetLang === 'hi-Latn') {
+    return fetchHindiAndHinglish(word, sourceLang, externalSignal, true);
   }
-  if (Date.now() >= gtxCooldownUntil) {
+  if (sourceLang === 'hi-Latn' && targetLang === 'hi') {
+    const pivoted = await fetchPivotViaEnglish(word, 'hi-Latn', 'hi', externalSignal, true);
+    if (pivoted) return polishTargetOutput(pivoted, 'hi');
+    if (externalSignal?.aborted) return null;
+    const guWord = await fetchMyMemoryWordMeaning(word, 'gu', externalSignal, 'hi-Latn');
+    if (guWord && isValidTargetText(guWord, 'gu', word, 'hi-Latn')) {
+      const hiFromGu = await fetchMyMemoryWordMeaning(guWord, 'hi', externalSignal, 'gu');
+      if (hiFromGu && isValidTargetText(hiFromGu, 'hi', word, 'hi-Latn')) {
+        return polishTargetOutput(hiFromGu, 'hi');
+      }
+    }
+    return null;
+  }
+  const queryWord = sourceLang === 'en' ? word.toLowerCase() : word;
+
+  // Tier 1 & 2: Real Google Translate dictionary (client=it -> client=gtx) with synonyms (dt=bd)
+  if (hasAvailableGoogleClient()) {
     try {
-      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
-        sourceLang
-      )}&tl=${encodeURIComponent(targetLang)}&dt=t&dt=bd&q=${encodeURIComponent(word)}`;
-      const res = await fetchWithTimeout(url, 3200, externalSignal);
-      if (isGtxBlockedResponse(res)) {
-        // Cooldown set; fall through immediately to MyMemory wrapped MT lookup
-      } else if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          const candidates: string[] = [];
-          if (Array.isArray(data[0])) {
-            const primary = decodeHtmlEntities(
-              data[0]
-                .map((chunk: unknown) =>
-                  Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''
-                )
-                .join('')
-            );
-            if (isValidTargetText(primary, targetLang, word, sourceLang)) {
-              candidates.push(primary);
-            }
+      const data = await fetchGoogleJson(
+        queryWord,
+        targetLang,
+        sourceLang,
+        '&dt=t&dt=bd',
+        4000,
+        externalSignal
+      );
+      if (Array.isArray(data)) {
+        const candidates: string[] = [];
+        if (Array.isArray(data[0])) {
+          const primary = polishTargetOutput(
+            data[0]
+              .map((chunk: unknown) =>
+                Array.isArray(chunk) && typeof chunk[0] === 'string' ? chunk[0] : ''
+              )
+              .join(''),
+            targetLang
+          );
+          if (isValidTargetText(primary, targetLang, word, sourceLang)) {
+            candidates.push(primary);
           }
-          if (Array.isArray(data[1])) {
-            for (const group of data[1]) {
-              if (!Array.isArray(group) || !Array.isArray(group[1])) continue;
-              for (const term of group[1]) {
-                if (typeof term !== 'string') continue;
-                const cleanTerm = decodeHtmlEntities(term);
-                if (
-                  isValidTargetText(cleanTerm, targetLang, word, sourceLang) &&
-                  !candidates.includes(cleanTerm)
-                ) {
-                  candidates.push(cleanTerm);
-                  if (candidates.length >= 3) break;
-                }
+        }
+        if (Array.isArray(data[1])) {
+          for (const group of data[1]) {
+            if (!Array.isArray(group) || !Array.isArray(group[1])) continue;
+            for (const term of group[1]) {
+              if (typeof term !== 'string') continue;
+              const cleanTerm = polishTargetOutput(term, targetLang);
+              if (
+                isValidTargetText(cleanTerm, targetLang, word, sourceLang) &&
+                !candidates.includes(cleanTerm)
+              ) {
+                candidates.push(cleanTerm);
+                if (candidates.length >= 3) break;
               }
-              if (candidates.length >= 3) break;
             }
+            if (candidates.length >= 3) break;
           }
-          if (candidates.length > 0) {
-            const first = candidates[0];
-            const second = candidates.find(
-              (c) => c !== first && !c.includes(first) && !first.includes(c)
-            );
-            return second && `${first}, ${second}`.length <= 36 ? `${first}, ${second}` : first;
-          }
+        }
+        if (candidates.length > 0) {
+          const first = candidates[0];
+          const second = candidates.find(
+            (c) => c !== first && !c.includes(first) && !first.includes(c)
+          );
+          return second && `${first}, ${second}`.length <= 36 ? `${first}, ${second}` : first;
         }
       }
     } catch {
-      // fall through to MyMemory
+      // fall through to pivot / MyMemory
     }
   }
 
   if (externalSignal?.aborted) return null;
 
-  // Fallback: MyMemory wrapped MT lookup for clean single-word meaning
-  return fetchMyMemoryWordMeaning(word, targetLang, externalSignal, sourceLang);
+  // For Sanskrit words, if direct Google lookup returned empty, pivot sa -> en -> targetLang
+  if (sourceLang === 'sa') {
+    const pivoted = await fetchPivotViaEnglish(word, 'sa', targetLang, externalSignal, true);
+    if (pivoted) return polishTargetOutput(pivoted, targetLang);
+    if (externalSignal?.aborted) return null;
+  }
+
+  // Tier 3 Fallback: MyMemory wrapped MT lookup for clean single-word meaning
+  const mmWord = await fetchMyMemoryWordMeaning(word, targetLang, externalSignal, sourceLang);
+  return mmWord ? polishTargetOutput(mmWord, targetLang) : null;
 }
 
 /**
@@ -843,6 +1139,17 @@ export async function translateWordOnline(
   const cache = getWordCache(targetLang, sourceLang);
   const cached = cache.get(clean);
   if (cached && isValidTargetText(cached, targetLang, clean, sourceLang)) return cached;
+
+  // Offline-safe instant Hindi -> Hinglish conversion
+  if (sourceLang === 'hi' && targetLang === 'hi-Latn') {
+    const hl = devanagariToHinglish(clean);
+    if (hl && isValidTargetText(hl, 'hi-Latn', clean, 'hi')) {
+      recordHinglishCompanion(hl, clean);
+      cache.set(clean, hl);
+      saveWordCache('hi-Latn', 'hi');
+      return hl;
+    }
+  }
 
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return null;
@@ -892,20 +1199,86 @@ export async function translateWordsOnline(
   }
 
   if (missing.length === 0) return result;
+
+  // Instant offline conversion for Hindi -> Hinglish words
+  if (sourceLang === 'hi' && targetLang === 'hi-Latn') {
+    for (const src of missing) {
+      const hl = devanagariToHinglish(src);
+      if (hl && isValidTargetText(hl, 'hi-Latn', src, 'hi')) {
+        recordHinglishCompanion(hl, src);
+        cache.set(src, hl);
+        result[src] = hl;
+      }
+    }
+    saveWordCache('hi-Latn', 'hi');
+    return result;
+  }
+
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return result;
   }
 
   try {
-    // For Sanskrit -> non-English, skip direct batch so each word uses the 2-step sa -> en -> targetLang pivot
+    // Fast path: Google Translate NMT batch (1 request per 20 words — incl. Hinglish & hi-Latn->hi pivot)
     const remaining: string[] = [];
-    const allowDirectWordBatch =
-      Date.now() >= gtxCooldownUntil && sourceLang !== 'sa';
-    if (allowDirectWordBatch) {
-      const batchSize = 12;
+    if (hasAvailableGoogleClient()) {
+      const batchSize = 20;
       for (let i = 0; i < missing.length; i += batchSize) {
         if (externalSignal?.aborted) break;
         const batch = missing.slice(i, i + batchSize);
+
+        if (targetLang === 'hi-Latn') {
+          const hlBatch = await fetchHindiAndHinglishBatch(batch, sourceLang, externalSignal, true);
+          if (hlBatch) {
+            batch.forEach((src, idx) => {
+              const pair = hlBatch[idx];
+              if (pair && isValidTargetText(pair.hinglish, 'hi-Latn', src, sourceLang)) {
+                recordHinglishCompanion(pair.hinglish, pair.hindi);
+                cache.set(src, pair.hinglish);
+                result[src] = pair.hinglish;
+              } else {
+                remaining.push(src);
+              }
+            });
+            continue;
+          }
+          remaining.push(...batch);
+          continue;
+        }
+
+        if (sourceLang === 'hi-Latn' && targetLang === 'hi') {
+          const enBlock = await fetchGtxTranslation(batch.join('\n'), 'en', externalSignal, 'hi-Latn');
+          const enLines = enBlock
+            ? enBlock
+                .split(/\n+/)
+                .map((l) => decodeHtmlEntities(l).toLowerCase())
+                .filter(Boolean)
+            : [];
+          if (enLines.length === batch.length) {
+            const hiBlock = await fetchGtxTranslation(enLines.join('\n'), 'hi', externalSignal, 'en');
+            const hiLines = hiBlock
+              ? hiBlock
+                  .split(/\n+/)
+                  .map((l) => decodeHtmlEntities(l))
+                  .filter(Boolean)
+              : [];
+            if (hiLines.length === batch.length) {
+              batch.forEach((src, idx) => {
+                const tr = hiLines[idx];
+                if (isValidTargetText(tr, 'hi', src, 'hi-Latn')) {
+                  cache.set(src, tr);
+                  result[src] = tr;
+                } else {
+                  remaining.push(src);
+                }
+              });
+              continue;
+            }
+          }
+          remaining.push(...batch);
+          continue;
+        }
+
         const translatedBlock = await fetchGtxTranslation(
           batch.join('\n'),
           targetLang,
@@ -994,6 +1367,21 @@ export async function translateSentencesOnline(
   }
 
   if (missing.length === 0) return result;
+
+  // Instant offline conversion for Hindi -> Hinglish sentences
+  if (sourceLang === 'hi' && targetLang === 'hi-Latn') {
+    for (const src of missing) {
+      const hl = devanagariToHinglish(src);
+      if (hl && isValidTargetText(hl, 'hi-Latn', src, 'hi')) {
+        recordHinglishCompanion(hl, src);
+        cache.set(src, hl);
+        result[src] = hl;
+      }
+    }
+    saveSentCache('hi-Latn', 'hi');
+    return result;
+  }
+
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return result;
   }
@@ -1001,16 +1389,65 @@ export async function translateSentencesOnline(
   try {
     const remaining: string[] = [];
 
-    // For Sanskrit -> non-English, skip direct batch and use the reliable 2-step sa -> en -> targetLang pivot
-    const allowDirectGtxBatch =
-      Date.now() >= gtxCooldownUntil && sourceLang !== 'sa';
-
-    // Fast path: Google GTX batch (only if not in 429 cooldown)
-    if (allowDirectGtxBatch) {
-      const batchSize = 6;
+    // Fast path: Google Translate NMT batch (1 request per 10 sentences — incl. Hinglish & hi-Latn->hi pivot)
+    if (hasAvailableGoogleClient()) {
+      const batchSize = 10;
       for (let i = 0; i < missing.length; i += batchSize) {
         if (externalSignal?.aborted) break;
         const batch = missing.slice(i, i + batchSize);
+
+        if (targetLang === 'hi-Latn') {
+          const hlBatch = await fetchHindiAndHinglishBatch(batch, sourceLang, externalSignal, false);
+          if (hlBatch) {
+            batch.forEach((src, idx) => {
+              const pair = hlBatch[idx];
+              if (pair && isValidTargetText(pair.hinglish, 'hi-Latn', src, sourceLang)) {
+                recordHinglishCompanion(pair.hinglish, pair.hindi);
+                cache.set(src, pair.hinglish);
+                result[src] = pair.hinglish;
+              } else {
+                remaining.push(src);
+              }
+            });
+            continue;
+          }
+          remaining.push(...batch);
+          continue;
+        }
+
+        if (sourceLang === 'hi-Latn' && targetLang === 'hi') {
+          const enBlock = await fetchGtxTranslation(batch.join('\n'), 'en', externalSignal, 'hi-Latn');
+          const enLines = enBlock
+            ? enBlock
+                .split(/\n+/)
+                .map((l) => l.trim())
+                .filter(Boolean)
+            : [];
+          if (enLines.length === batch.length) {
+            const hiBlock = await fetchGtxTranslation(enLines.join('\n'), 'hi', externalSignal, 'en');
+            const hiLines = hiBlock
+              ? hiBlock
+                  .split(/\n+/)
+                  .map((l) => l.trim())
+                  .filter(Boolean)
+              : [];
+            if (hiLines.length === batch.length) {
+              batch.forEach((src, idx) => {
+                const tr = hiLines[idx];
+                if (isValidTargetText(tr, 'hi', src, 'hi-Latn')) {
+                  cache.set(src, tr);
+                  result[src] = tr;
+                } else {
+                  remaining.push(src);
+                }
+              });
+              continue;
+            }
+          }
+          remaining.push(...batch);
+          continue;
+        }
+
         const translatedBlock = await fetchGtxTranslation(
           batch.join('\n'),
           targetLang,

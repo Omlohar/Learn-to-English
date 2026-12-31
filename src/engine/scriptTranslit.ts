@@ -1,4 +1,5 @@
 import { TargetLangCode } from './languages';
+import { devanagariToHinglish } from './hinglish';
 
 /**
  * Pure offline transliteration of Devanagari pronunciation strings into any
@@ -315,6 +316,9 @@ export function transliterateDevanagari(text: string, targetLang: TargetLangCode
   if (!text) return text;
   if (targetLang === 'hi' || targetLang === 'mr' || targetLang === 'ne') {
     return text;
+  }
+  if (targetLang === 'hi-Latn') {
+    return devanagariToHinglish(text);
   }
   if (targetLang === 'ta') {
     return transliterateToTamil(text);

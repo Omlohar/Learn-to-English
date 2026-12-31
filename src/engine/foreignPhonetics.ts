@@ -218,6 +218,10 @@ export function sourceWordToDevanagari(
     }
   }
 
+  if (sourceLang === 'hi-Latn') {
+    return latinRuleToDevanagari(clean, 'roman') || clean;
+  }
+
   if (sourceLang === 'ur') {
     return urduToDevanagari(clean);
   }

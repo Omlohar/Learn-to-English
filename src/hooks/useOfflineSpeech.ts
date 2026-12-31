@@ -21,6 +21,7 @@ import {
   stopOnlineAudio,
   unlockOnlineAudio,
 } from '../engine/onlineTts';
+import { getHinglishSpokenHindi } from '../engine/onlineTranslate';
 import { wordToDevanagari } from '../engine/phonetics';
 import { UiLang } from '../engine/uiLang';
 
@@ -435,9 +436,10 @@ export function useOfflineSpeech(
 
   const createHindiUtterance = useCallback(
     (hindiText: string, customRate?: number, forceLocalOnly = false) => {
-      const cleanHi = langInfo.isDevanagari
-        ? sanitizeHindiTextForAudio(hindiText, false)
-        : sanitizeIndicTextForAudio(hindiText);
+      const cleanHi =
+        langInfo.isDevanagari || targetLang === 'hi-Latn'
+          ? sanitizeHindiTextForAudio(hindiText, false)
+          : sanitizeIndicTextForAudio(hindiText);
       const u = new SpeechSynthesisUtterance(cleanHi);
       const targetNorm = langInfo.ttsLang.toLowerCase();
       u.lang = langInfo.ttsLang;
@@ -677,14 +679,25 @@ export function useOfflineSpeech(
       const sessionId = playbackSessionRef.current;
       const isCurrent = () => !cancelledRef.current && playbackSessionRef.current === sessionId;
       const trimmed = hindiStr.trim();
+      if (!trimmed) {
+        onDone();
+        return;
+      }
+      // For Hinglish output, speak the saved Devanagari Hindi companion so Hindi voice sounds natural
+      const spokenText =
+        targetLang === 'hi-Latn' ? getHinglishSpokenHindi(trimmed) || trimmed : trimmed;
       // Ironclad guard: NEVER feed wrong-script text (like Hindi Devanagari) to a non-Devanagari voice
-      if (!trimmed || (!langInfo.isDevanagari && !matchesLanguageScript(trimmed, targetLang))) {
+      if (
+        targetLang === 'hi-Latn'
+          ? !matchesLanguageScript(spokenText, 'hi') && !matchesLanguageScript(trimmed, 'hi-Latn')
+          : !langInfo.isDevanagari && !matchesLanguageScript(spokenText, targetLang)
+      ) {
         onDone();
         return;
       }
       setAudioNotice(null);
       if (shouldUseOnlineHindi && langInfo.onlineTtsCode) {
-        speakTextOnline(trimmed, {
+        speakTextOnline(spokenText, {
           lang: langInfo.onlineTtsCode,
           rate,
           onDone: () => {
@@ -692,13 +705,13 @@ export function useOfflineSpeech(
           },
           onFail: () => {
             if (isCurrent()) {
-              speakHindiViaSynth(trimmed, onDone, onFail);
+              speakHindiViaSynth(spokenText, onDone, onFail);
             }
           },
         });
         return;
       }
-      speakHindiViaSynth(trimmed, onDone, onFail);
+      speakHindiViaSynth(spokenText, onDone, onFail);
     },
     [langInfo.isDevanagari, langInfo.onlineTtsCode, rate, shouldUseOnlineHindi, speakHindiViaSynth, targetLang]
   );
@@ -925,10 +938,16 @@ export function useOfflineSpeech(
       const done = () => {
         if (isCurrent()) setActivePhase(null);
       };
-      if (targetLang === 'hi') {
+      if (targetLang === 'hi' || targetLang === 'hi-Latn') {
+        const spokenMeaning =
+          targetLang === 'hi-Latn'
+            ? getHinglishSpokenHindi(hindiMeaning) || hindiMeaning
+            : hindiMeaning;
         const spokenHi =
-          foundInDict && hindiMeaning && hindiMeaning !== pron
-            ? `${pron} का हिंदी अर्थ है ${hindiMeaning}`
+          foundInDict && spokenMeaning && spokenMeaning !== pron
+            ? targetLang === 'hi-Latn'
+              ? `${pron} का अर्थ है ${spokenMeaning}`
+              : `${pron} का हिंदी अर्थ है ${spokenMeaning}`
             : `${pron} का हिंदी शब्दकोश अर्थ उपलब्ध नहीं है`;
         speakHindiUnified(spokenHi, done, done);
         return;

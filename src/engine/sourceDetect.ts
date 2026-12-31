@@ -83,10 +83,13 @@ const ENGLISH_STRONG_WORDS = new Set([
 ]);
 
 const HINGLISH_MARKERS = new Set([
-  'hai', 'hain', 'hoon', 'hun', 'tha', 'thi', 'the', 'nahi', 'nahin', 'kya', 'kaise',
-  'aaj', 'kal', 'abhi', 'bahut', 'accha', 'acha', 'mera', 'meri', 'mere', 'tera',
-  'tumhara', 'hamara', 'aur', 'mein', 'par', 'karo', 'karta', 'karti', 'raha', 'rahi',
-  'chalo', 'yaar', 'bhai', 'naam', 'rehta', 'rehti', 'chalte', 'mausam', 'bahar', 'dost',
+  'hai', 'hain', 'hoon', 'hun', 'tha', 'thi', 'nahi', 'nahin', 'kya', 'kaise',
+  'kaisa', 'kaisi', 'aaj', 'kal', 'abhi', 'bahut', 'accha', 'acha', 'achha',
+  'mera', 'meri', 'mere', 'tera', 'teri', 'tumhara', 'hamara', 'hum', 'tum',
+  'aap', 'aur', 'mein', 'mujhe', 'tujhe', 'karo', 'karta', 'karti', 'karna',
+  'raha', 'rahi', 'rahe', 'gaya', 'gayi', 'gaye', 'chalo', 'yaar', 'bhai',
+  'naam', 'rehta', 'rehti', 'chalte', 'mausam', 'dost', 'apna', 'apni', 'apne',
+  'kyon', 'kyun', 'kyonki', 'lekin', 'kitab', 'paani', 'pani', 'ghar', 'samajh',
 ]);
 
 /**
@@ -206,7 +209,7 @@ export function detectWorldLanguageLabel(text: string): WorldLanguageDetection {
   const hinglishHits = words.filter((w) => HINGLISH_MARKERS.has(w)).length;
   const hasNonEnglishDiacritic = /[^\x00-\x7F]/.test(clean.replace(/[‘’“”—–…•]/g, ''));
   if (hinglishHits >= 2 && !hasNonEnglishDiacritic) {
-    return { code: 'en', nameEn: 'English', nameHi: 'इंग्लिश', nameGu: 'અંગ્રેજી', supportedAsSource: true };
+    return { code: 'hi-Latn', nameEn: 'Hinglish', nameHi: 'हिंग्लिश', nameGu: 'હિંગ્લિશ', supportedAsSource: true };
   }
 
   let enScore = 0;
@@ -586,6 +589,14 @@ export function detectLanguageFromText(text: string): DetectionResult {
   if (script === 'kannada') return { lang: 'kn', confidence: 'high', script };
   if (script === 'malayalam') return { lang: 'ml', confidence: 'high', script };
   if (script === 'arabic') return { lang: 'ur', confidence: 'high', script };
+
+  const lower = clean.toLowerCase();
+  const words = lower.match(/[a-z]+/g) || [];
+  const hinglishHits = words.filter((w) => HINGLISH_MARKERS.has(w)).length;
+  const englishHits = words.filter((w) => ENGLISH_STRONG_WORDS.has(w)).length;
+  if (hinglishHits >= 2 && hinglishHits >= englishHits + 1) {
+    return { lang: 'hi-Latn', confidence: 'medium', script: 'latin' };
+  }
 
   return { lang: 'en', confidence: 'high', script: 'latin' };
 }
